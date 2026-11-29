@@ -15,6 +15,18 @@ Restart Claude Code when prompted. OAuth sign-in is handled automatically by Cla
 
 That's it. Every prompt from now on is pre-classified, loaded with relevant context from past sessions, and gated with quality criteria before the model responds.
 
+### OAuth or API key
+
+The install above gets you OAuth Device Authorization by default — no secret to manage, and the credential this plugin's proxy stores is short-lived and auto-refreshed.
+
+Prefer a static API key instead (service accounts, containers, CI runners — anywhere an interactive device-flow prompt can't run)? Generate one at [app.gramatr.com/dashboard/api-keys](https://app.gramatr.com/dashboard/api-keys), then launch Claude Code with it set, same as `GRAMATR_DEBUG` below:
+
+```bash
+GRAMATR_API_KEY=<your-api-key-from-the-dashboard> claude
+```
+
+(or export it in your shell profile so every `claude` launch picks it up). This plugin's proxy checks `GRAMATR_API_KEY` (falling back to the legacy `GRAMATR_TOKEN` alias) before falling through to the OAuth device flow — `api.gramatr.com/mcp` accepts either credential on the same `Authorization` header, so this is purely an environment choice; nothing else about the install changes.
+
 ## What this gets you
 
 - **System-prompt collapse** — a structured contract replaces the tens of thousands of tokens of behavioral enforcement you'd otherwise hand-maintain
@@ -33,4 +45,4 @@ https://gramatr.com
 
 ## Version
 
-0.44.32
+0.44.33
