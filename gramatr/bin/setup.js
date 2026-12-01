@@ -311,24 +311,31 @@ function resolveHermesPluginSource(argv1 = process.argv[1]) {
   }
   return null;
 }
-var HERMES_CONFIG_INSTRUCTION = `[gramatr] ACTION REQUIRED \u2014 one manual step to enable per-turn (Tier 2) context.
+var HERMES_CONFIG_INSTRUCTION = `[gramatr] Finish setup in your Hermes profile.
 
 gr\u0101matr's Hermes plugin is installed and (if the hermes CLI was found) enabled.
-Tier 1 session-start context works now. For Tier 2 per-turn gateway injection,
-add the following to your Hermes config.yaml (set plugins.enabled to include
-"${HERMES_PLUGIN_NAME}" and plugins.entries.${HERMES_PLUGIN_NAME}.allow_gateway_injection: true):
+It needs a gr\u0101matr credential in the profile's environment:
+
+  GRAMATR_TOKEN=<your gr\u0101matr access token>
+
+If the plugin is not enabled yet, add it to your Hermes config.yaml:
 
   plugins:
     enabled:
       - ${HERMES_PLUGIN_NAME}
-    entries:
-      ${HERMES_PLUGIN_NAME}:
-        allow_gateway_injection: true
 
-Until that edit is made, gr\u0101matr will NOT inject per-turn context \u2014 the Hermes
-harness refuses plugin-initiated turns unless the plugin's own entry allows it.
+Optional \u2014 to also give the agent gr\u0101matr's MCP tools (search, memory, entities),
+add this server to the same config.yaml. Keep the x-mcp-client header:
+
+  mcp_servers:
+    gramatr:
+      url: https://api.gramatr.com/mcp
+      headers:
+        Authorization: "Bearer \${GRAMATR_TOKEN}"
+        x-mcp-client: hermes
+
 (The on-disk location of Hermes's config.yaml is not yet confirmed, so gr\u0101matr
-does not write this for you \u2014 copy the snippet above into it manually.)
+does not write this for you \u2014 copy the snippets above into it manually.)
 `;
 function tryEnableHermesPlugin() {
   const result = (0, import_node_child_process.spawnSync)("hermes", ["plugins", "enable", HERMES_PLUGIN_NAME], {

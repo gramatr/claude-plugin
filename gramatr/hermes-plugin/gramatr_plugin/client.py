@@ -38,6 +38,7 @@ __all__ = [
     "DEFAULT_MCP_URL",
     "RouteClient",
     "RouteClientError",
+    "post_json",
     "resolve_rest_base",
     "resolve_token",
 ]
@@ -148,7 +149,15 @@ class RouteClient:
     def url(self) -> str:
         return f"{self._rest_base}/api/v1/route"
 
-    def route(self, prompt: str) -> dict[str, Any]:
+    def route(
+        self,
+        prompt: str,
+        *,
+        session_id: str | None = None,
+        project_id: str | None = None,
+        client_session_id: str | None = None,
+        client_version: str | None = None,
+    ) -> dict[str, Any]:
         """Classify ``prompt`` and return the parsed response envelope.
 
         The returned dict is the server's ``POST /api/v1/route`` body:
@@ -164,7 +173,7 @@ class RouteClient:
         while True:
             attempt += 1
             try:
-                return self._post(prompt)
+                return self._post(prompt, session_id, project_id, client_session_id, client_version)
             except _RetryableError as exc:
                 if attempt <= self._max_retries:
                     logger.debug(
@@ -174,15 +183,30 @@ class RouteClient:
                     continue
                 raise RouteClientError(str(exc)) from exc
 
-    def _post(self, prompt: str) -> dict[str, Any]:
+    def _post(
+        self,
+        prompt: str,
+        session_id: str | None,
+        project_id: str | None,
+        client_session_id: str | None,
+        client_version: str | None,
+    ) -> dict[str, Any]:
         """One HTTP attempt. Raises ``_RetryableError`` for transient faults and
         :class:`RouteClientError` for terminal ones."""
-        # Identity (user_id / project_id / session_id) is derived server-side
-        # from the token envelope and MUST NOT be sent (api-v1.ts
-        # rejectIdentityMismatch). Send only the prompt + client metadata.
-        body = json.dumps(
-            {"prompt": prompt, "client_type": self._client_type}
-        ).encode("utf-8")
+        # user_id is never sent — identity is the bearer token. ``session_id``
+        # and ``project_id`` (from /session/start) are honored by the server only
+        # when the token carries no `.session` envelope of its own;
+        # ``client_session_id`` is the Hermes session id, a correlation handle.
+        payload: dict[str, Any] = {"prompt": prompt, "client_type": self._client_type}
+        if client_version:
+            payload["client_version"] = client_version
+        if session_id:
+            payload["session_id"] = session_id
+        if project_id:
+            payload["project_id"] = project_id
+        if client_session_id:
+            payload["client_session_id"] = client_session_id
+        body = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(self.url, data=body, method="POST")
         request.add_header("Content-Type", "application/json")
         if self._token:
@@ -215,3 +239,43 @@ class RouteClient:
         if not isinstance(parsed, dict):
             raise RouteClientError("response was not a JSON object")
         return parsed
+
+
+def post_json(
+    path: str,
+    body: dict[str, Any],
+    *,
+    token: str | None = None,
+    rest_base: str | None = None,
+    timeout: float = _DEFAULT_TIMEOUT_SECONDS,
+) -> dict[str, Any] | None:
+    """Fail-open authenticated POST of ``body`` to ``{rest_base}{path}``.
+
+    Used for the session-lifecycle and turn-closeout calls, which are off the
+    model's hot path and never retried. Returns the parsed JSON object on 2xx
+    (``{}`` for an empty 2xx body such as ``/session/end``'s 204), and ``None``
+    on every failure — no credential, non-2xx, network error, timeout, or a
+    non-object body. Never raises.
+    """
+    resolved_token = token if token is not None else resolve_token()
+    if not resolved_token:
+        return None
+    base = rest_base if rest_base is not None else resolve_rest_base()
+    request = urllib.request.Request(
+        f"{base}{path}", data=json.dumps(body).encode("utf-8"), method="POST"
+    )
+    request.add_header("Content-Type", "application/json")
+    request.add_header("Authorization", f"Bearer {resolved_token}")
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            raw = response.read()
+    except Exception as exc:  # noqa: BLE001 — lifecycle calls must never fail a turn
+        logger.debug("gramatr POST failed", extra={"path": path, "detail": repr(exc)})
+        return None
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
