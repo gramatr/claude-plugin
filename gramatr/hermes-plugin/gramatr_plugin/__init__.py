@@ -15,20 +15,28 @@ calls (see :mod:`gramatr_plugin.lifecycle`, the Python counterpart of
 * ``post_llm_call`` — the turn closeout (response, turn feedback,
   classification and reflection signals, handoff save), off the hook thread.
 * ``on_session_finalize`` — final handoff save and ``POST /api/v1/session/end``.
+* ``pre_tool_call`` — the grāmatr git gate (:mod:`gramatr_plugin.git_gate`, the
+  port of the Claude Code ``PreToolUse`` git-gate hook) on the ``terminal`` tool.
+
+The plugin also registers ``hermes gramatr connect-mcp``
+(:mod:`gramatr_plugin.mcp_setup`), which wires grāmatr's MCP server into the
+active profile's config.yaml.
 
 Context is delivered only by RETURNING it from ``pre_llm_call``. Hermes's
 ``ctx.inject_message()`` queues a new user turn (and needs
 ``allow_gateway_injection`` plus a session key outside the CLI), so it is not a
 context-injection mechanism and is never used here.
 
-Every other registered hook is a log-only no-op. Every handler fails open.
+The remaining registered hooks are log-only. Every handler fails open.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
 import logging
+import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any, Protocol
 
 from .client import RouteClient, RouteClientError
@@ -40,7 +48,9 @@ from .generated.instruction_blocks import (
     QUALITY_GATE_REQUIREMENT,
     REQUIRED_FIELDS,
 )
+from .git_gate import pre_tool_call_decision
 from .lifecycle import HermesLifecycle
+from .mcp_setup import register_cli
 
 __all__ = ["HERMES_TIER1_CONTRACT", "LIFECYCLE_HOOKS", "MCP_CLIENT_HEADER", "register"]
 
@@ -95,7 +105,6 @@ LIFECYCLE_HOOKS: tuple[str, ...] = (
     "on_session_end",
     "on_session_finalize",
     "on_session_reset",
-    "on_session_delete",
     "pre_tool_call",
     "pre_llm_call",
     "post_llm_call",
@@ -110,11 +119,22 @@ class PluginContext(Protocol):
     def register_hook(self, name: str, handler: HookHandler) -> None: ...
 
 
+_MANIFEST_VERSION = re.compile(r"^version:\s*['\"]?([^'\"\s]+)", re.MULTILINE)
+
+
 def _resolve_plugin_version() -> str | None:
+    """Package metadata for a pip install; otherwise the ``version`` of the
+    plugin.yaml beside this file (a git/directory install, the usual case)."""
     try:
         return importlib.metadata.version("gramatr-hermes-plugin")
     except importlib.metadata.PackageNotFoundError:
+        pass
+    try:
+        manifest = (Path(__file__).parent / "plugin.yaml").read_text(encoding="utf-8")
+    except OSError:
         return None
+    match = _MANIFEST_VERSION.search(manifest)
+    return match.group(1) if match else None
 
 
 def _make_noop_handler(hook_name: str) -> HookHandler:
@@ -236,6 +256,21 @@ def _make_session_finalize_handler(lifecycle: HermesLifecycle) -> HookHandler:
     return _handler
 
 
+def _make_pre_tool_call_handler() -> HookHandler:
+    """Returns ``{"action": "block", "message"}`` to veto a gated git command,
+    ``None`` otherwise. Never raises — a gate bug must not block every tool."""
+
+    def _handler(*args: object, **kwargs: Any) -> dict[str, str] | None:
+        try:
+            return pre_tool_call_decision(kwargs.get("tool_name"), kwargs.get("args"))
+        except Exception:  # noqa: BLE001 — fail open
+            logger.exception("gramatr git gate failed", extra={"hook": "pre_tool_call"})
+            return None
+
+    _handler.__name__ = "gramatr_pre_tool_call"
+    return _handler
+
+
 def register(ctx: PluginContext) -> None:
     """Entry point Hermes calls to wire grāmatr's hooks."""
     lifecycle = HermesLifecycle(
@@ -248,8 +283,10 @@ def register(ctx: PluginContext) -> None:
         "pre_llm_call": _make_pre_llm_call_handler(lifecycle),
         "post_llm_call": _make_post_llm_call_handler(lifecycle),
         "on_session_finalize": _make_session_finalize_handler(lifecycle),
+        "pre_tool_call": _make_pre_tool_call_handler(),
     }
     for hook_name in LIFECYCLE_HOOKS:
         ctx.register_hook(hook_name, live.get(hook_name) or _make_noop_handler(hook_name))
+    register_cli(ctx)
 
     logger.info("gramatr hermes plugin registered", extra={"hooks": len(LIFECYCLE_HOOKS)})

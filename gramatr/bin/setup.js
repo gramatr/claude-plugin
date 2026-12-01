@@ -39,6 +39,10 @@ function getHomeDir() {
     return userProfile;
   return "";
 }
+function getHermesHomeFromEnv() {
+  const dir = process.env.HERMES_HOME?.trim();
+  return dir && dir.length > 0 ? dir : null;
+}
 
 // dist/hooks/lib/resolve-running-script-dir.js
 var import_node_path = require("node:path");
@@ -311,22 +315,22 @@ function resolveHermesPluginSource(argv1 = process.argv[1]) {
   }
   return null;
 }
-var HERMES_CONFIG_INSTRUCTION = `[gramatr] Finish setup in your Hermes profile.
+function resolveHermesHome(homeDir) {
+  const fromEnv = getHermesHomeFromEnv();
+  if (!fromEnv)
+    return (0, import_node_path2.join)(homeDir, ".hermes");
+  return fromEnv.startsWith("~") ? (0, import_node_path2.join)(homeDir, fromEnv.slice(1)) : fromEnv;
+}
+var HERMES_ENV_SETUP_MESSAGE = `[gramatr] Add this to your Hermes profile's environment so gr\u0101matr can authenticate:
 
-gr\u0101matr's Hermes plugin is installed and (if the hermes CLI was found) enabled.
-It needs a gr\u0101matr credential in the profile's environment:
-
-  GRAMATR_TOKEN=<your gr\u0101matr access token>
-
-If the plugin is not enabled yet, add it to your Hermes config.yaml:
+  GRAMATR_TOKEN set to your own gr\u0101matr access token
+`;
+function hermesManualConfigInstruction(configPath) {
+  return `[gramatr] Finish setup in ${configPath}:
 
   plugins:
     enabled:
       - ${HERMES_PLUGIN_NAME}
-
-Optional \u2014 to also give the agent gr\u0101matr's MCP tools (search, memory, entities),
-add this server to the same config.yaml. Keep the x-mcp-client header:
-
   mcp_servers:
     gramatr:
       url: https://api.gramatr.com/mcp
@@ -334,19 +338,20 @@ add this server to the same config.yaml. Keep the x-mcp-client header:
         Authorization: "Bearer \${GRAMATR_TOKEN}"
         x-mcp-client: hermes
 
-(The on-disk location of Hermes's config.yaml is not yet confirmed, so gr\u0101matr
-does not write this for you \u2014 copy the snippets above into it manually.)
+Or, once the hermes CLI is available, run:
+
+  hermes plugins enable ${HERMES_PLUGIN_NAME} && hermes gramatr connect-mcp
 `;
-function tryEnableHermesPlugin() {
-  const result = (0, import_node_child_process.spawnSync)("hermes", ["plugins", "enable", HERMES_PLUGIN_NAME], {
+}
+function runHermesCli(args) {
+  const result = (0, import_node_child_process.spawnSync)("hermes", args, {
     encoding: "utf8",
-    timeout: 1e4,
+    timeout: 3e4,
     stdio: ["ignore", "pipe", "pipe"]
   });
-  if (result.error) {
-    return false;
-  }
-  return result.status === 0;
+  if (result.error || result.status !== 0)
+    return null;
+  return typeof result.stdout === "string" ? result.stdout : "";
 }
 async function runHermesSetup(_args) {
   const homeDir = getHomeDir();
@@ -359,7 +364,8 @@ async function runHermesSetup(_args) {
     process.stderr.write("[gramatr] Cannot resolve the gr\u0101matr Hermes plugin source directory \u2014 is this running from a real plugin install or checkout?\n");
     return 1;
   }
-  const destDir = (0, import_node_path2.join)(homeDir, ".hermes", "plugins", HERMES_PLUGIN_NAME);
+  const hermesHome = resolveHermesHome(homeDir);
+  const destDir = (0, import_node_path2.join)(hermesHome, "plugins", HERMES_PLUGIN_NAME);
   (0, import_node_fs.rmSync)(destDir, { recursive: true, force: true });
   (0, import_node_fs.mkdirSync)((0, import_node_path2.dirname)(destDir), { recursive: true, mode: 448 });
   (0, import_node_fs.cpSync)(sourceDir, destDir, {
@@ -368,12 +374,21 @@ async function runHermesSetup(_args) {
   });
   process.stdout.write(`[gramatr] Installed gr\u0101matr Hermes plugin to ${destDir}
 `);
-  if (tryEnableHermesPlugin()) {
+  const enabled = runHermesCli(["plugins", "enable", HERMES_PLUGIN_NAME]) !== null;
+  const connected = enabled ? runHermesCli([HERMES_PLUGIN_NAME, "connect-mcp"]) : null;
+  if (enabled) {
     process.stdout.write("[gramatr] Enabled the plugin via `hermes plugins enable gramatr`\n");
-  } else {
-    process.stdout.write("[gramatr] Could not run `hermes plugins enable gramatr` (hermes CLI not found or returned non-zero) \u2014 enable it yourself if needed; this is not a failure\n");
   }
-  process.stdout.write(HERMES_CONFIG_INSTRUCTION);
+  if (connected !== null) {
+    if (connected)
+      process.stdout.write(connected.endsWith("\n") ? connected : `${connected}
+`);
+    process.stdout.write("[gramatr] Wired gr\u0101matr's MCP server via `hermes gramatr connect-mcp`\n");
+  } else {
+    process.stdout.write(enabled ? "[gramatr] `hermes gramatr connect-mcp` did not succeed \u2014 the MCP server is NOT wired yet\n" : "[gramatr] Could not run `hermes plugins enable gramatr` (hermes CLI not found or returned non-zero) \u2014 the plugin is installed but not enabled, and the MCP server is NOT wired yet\n");
+    process.stdout.write(hermesManualConfigInstruction((0, import_node_path2.join)(hermesHome, "config.yaml")));
+  }
+  process.stdout.write(HERMES_ENV_SETUP_MESSAGE);
   return 0;
 }
 // Annotate the CommonJS export names for ESM import in node:
