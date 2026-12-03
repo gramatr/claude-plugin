@@ -272,20 +272,46 @@ function verifyBuildBeforeTag(workDir, version) {
   }
   return verifyPackageBuilt(workDir);
 }
-function checkGitCommand(command, cwd) {
-  const trimmed = command.trim();
-  if (!trimmed.startsWith("git ") && !trimmed.startsWith("git	")) {
-    return { allow: true };
+var COMMAND_SEPARATOR_RE = /&&|\|\||;|\||\$\(|`|\n/;
+function splitIntoCommandSegments(command) {
+  return command.split(COMMAND_SEPARATOR_RE).map((s) => s.trim()).filter(Boolean);
+}
+var GIT_GLOBAL_FLAGS_WITH_SEPARATE_ARG = /* @__PURE__ */ new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--super-prefix",
+  "--exec-path"
+]);
+function normalizeGitInvocation(segmentRaw) {
+  let segment = segmentRaw;
+  while (/^[\s({]/.test(segment))
+    segment = segment.slice(1);
+  segment = segment.trim();
+  if (!/^git(\s|$)/.test(segment))
+    return null;
+  const tokens = segment.split(/\s+/).filter(Boolean);
+  let i = 1;
+  while (i < tokens.length && tokens[i].startsWith("-") && tokens[i] !== "-") {
+    i += GIT_GLOBAL_FLAGS_WITH_SEPARATE_ARG.has(tokens[i]) ? 2 : 1;
   }
-  if (/^git\s+reset\s+--hard/.test(trimmed)) {
+  const subcommandTokens = tokens.slice(i);
+  if (subcommandTokens.length === 0)
+    return null;
+  return "git " + subcommandTokens.join(" ");
+}
+function runGitGatesOnInvocation(normalized, fullCommandForMessage, cwd) {
+  if (/^git\s+reset\s+--hard/.test(normalized)) {
     return {
       allow: false,
-      reason: "Destructive git command blocked by the gramatr git gate. Ask the user to confirm they want this operation. If they confirm, they can run the command directly by typing `! " + trimmed + "` in the prompt."
+      reason: "Destructive git command blocked by the gramatr git gate. Ask the user to confirm they want this operation. If they confirm, they can run the command directly by typing `! " + fullCommandForMessage + "` in the prompt."
     };
   }
-  if (/^git\s+push\b/.test(trimmed)) {
+  if (/^git\s+push\b/.test(normalized)) {
     const isProtectedBranchRef = (ref) => ref === "main" || ref === "master" || ref === "refs/heads/main" || ref === "refs/heads/master" || ref.endsWith("/main") || ref.endsWith("/master");
-    const pushesToProtected = trimmed.split(/\s+/).some((tok) => {
+    const pushesToProtected = normalized.split(/\s+/).some((tok) => {
       if (tok.startsWith("-"))
         return false;
       const colonIdx = tok.indexOf(":");
@@ -294,13 +320,13 @@ function checkGitCommand(command, cwd) {
     if (pushesToProtected) {
       return {
         allow: false,
-        reason: "Use a PR to push to main. Direct pushes to main/master are not allowed. If this is confirmed deliberate, run the command directly by typing `! " + trimmed + "` in the prompt."
+        reason: "Use a PR to push to main. Direct pushes to main/master are not allowed. If this is confirmed deliberate, run the command directly by typing `! " + fullCommandForMessage + "` in the prompt."
       };
     }
   }
   const TAG_READ_ONLY_FLAG = /^(-l|--list|-v|--verify|-n|--contains|--points-at)$/;
-  if (/^git\s+tag\b/.test(trimmed)) {
-    const tagArgs = trimmed.replace(/^git\s+tag\b/, "").trim().split(/\s+/).filter(Boolean);
+  if (/^git\s+tag\b/.test(normalized)) {
+    const tagArgs = normalized.replace(/^git\s+tag\b/, "").trim().split(/\s+/).filter(Boolean);
     const hasOnlyReadOnlyFlags = tagArgs.every((arg) => TAG_READ_ONLY_FLAG.test(arg) || !arg.startsWith("-"));
     const hasReadOnlyFlag = tagArgs.some((arg) => TAG_READ_ONLY_FLAG.test(arg));
     const isReadOnlyTagCommand = hasOnlyReadOnlyFlags && hasReadOnlyFlag;
@@ -334,6 +360,18 @@ function checkGitCommand(command, cwd) {
         return { allow: true };
       }
     }
+  }
+  return { allow: true };
+}
+function checkGitCommand(command, cwd) {
+  const trimmed = command.trim();
+  for (const segment of splitIntoCommandSegments(trimmed)) {
+    const normalized = normalizeGitInvocation(segment);
+    if (!normalized)
+      continue;
+    const result = runGitGatesOnInvocation(normalized, trimmed, cwd);
+    if (!result.allow)
+      return result;
   }
   return { allow: true };
 }
