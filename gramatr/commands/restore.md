@@ -1,5 +1,5 @@
 ---
-description: Explicitly recover and verify the saved thread for this project — the same restore the SessionStart hook already runs automatically on /clear, but visible and on demand, so you can see what came back and what was checked.
+description: Explicitly recover and verify the saved thread for this project — visible and on demand, unlike the automatic SessionStart hook (which runs a more precise, pin-scoped lookup this command does not — see the file body).
 argument-hint: (no arguments)
 ---
 
@@ -15,13 +15,22 @@ waiting for it to happen quietly in the background. It does **not** save
 anything and does **not** clear anything; those aren't its job.
 
 **Why this exists separately from the automatic hook:** the SessionStart
-hydration hook (`session-hydration.ts`, #6890) already injects this same
-material automatically on `/clear`/`resume`/`compact` — no command needed for
-that case. `/restore` is for when the user wants to *see* the recovery happen
-on demand: right after typing `/clear`, mid-session to double-check nothing
+hydration hook (`session-hydration.ts`, #6890) already injects material
+automatically on `/clear`/`resume`/`compact` — no command needed for that
+case. `/restore` is for when the user wants to *see* the recovery happen on
+demand: right after typing `/clear`, mid-session to double-check nothing
 drifted, or in a context where the hook didn't fire (an older harness, a
-client without SessionStart hooks). One deterministic verb, always available,
-never required.
+client without SessionStart hooks).
+
+**These two paths are NOT equivalent (corrected 2026-12-04, #7737).** The
+hook always sends this window's own `client_session_id` (its process pin),
+so its lookup is pin-scoped — own session first, then recovery/auto-adopt.
+This command, per the step below, sends none at all, so it always takes the
+degraded project-latest path: whichever session sealed most recently for
+this project, not necessarily this window's own. In a single-window project
+these usually agree; in a multi-window project they can differ. One
+deterministic verb, always available, never required — just not always
+identical to what the hook would have shown.
 
 **You don't need to save anything first.** Every turn is sealed server-side
 by the Stop hook as it completes — by the time a user can type `/restore` (or
@@ -38,13 +47,34 @@ prerequisite this command enforces.
    `gramatr_project_id` from the packet. If none resolve, say so plainly —
    "Nothing to restore yet, no project is resolved" — and stop.
 
-2. Read `client_session_id` from `.gramatr/session.json` in the current
-   working directory (read-only; never write this file). Call
-   `restore({ project_id, session_id, client_session_id })` and, if
-   available, `ReadMcpResource("gramatr://project/recent-turns/<project_id>?n=10&client_session_id=<value>")`.
+2. Call `restore({ project_id, session_id })` — do not pass
+   `client_session_id` OR `client_version`, and do not try to resolve either
+   yourself. Reading `client_session_id` from `.gramatr/session.json` is
+   unsafe (that file is one shared, last-writer-wins slot across every
+   concurrent window of this project — see #7729) and the proxy does not
+   inject it on `restore` either (#7737 — deliberately `save`-only for now;
+   injecting into `restore` would make every handoff saved before this
+   client version unrecoverable, since those rows carry no
+   `client_session_id` to pair against). Passing `client_version` WITHOUT
+   `client_session_id` can make the call outright fail
+   (`missing_client_session_id`, #6885) instead of degrading — so if you
+   don't know your own `client_session_id`, don't volunteer `client_version`
+   either. Omitting both is correct: `restore` falls back to the ordinary
+   project-latest lookup, same as it always has. If available, also call
+   `ReadMcpResource("gramatr://project/recent-turns/<project_id>?n=10")` —
+   this reads across every concurrent window of the project (the
+   `&client_session_id=` narrowing this resource supports needs a value you
+   don't have; omitting it is the honest degrade, not a bug).
 
    `restore`'s `status` field branches three ways here (#6926, plus the
-   auto-adopt-window follow-up to #6926):
+   auto-adopt-window follow-up to #6926). The pairing-only branches below
+   (`auto_recovered`, `recovery_available`) require the mandatory-pair
+   lookup to have run at all — since step 2 above tells you to never pass
+   `client_session_id` on this command, you'll see these rarely, mostly
+   `status: "found"` with no `auto_recovered` (plain project-latest) or
+   `status: "no_handoff"`. They remain possible if the server resolves
+   pairing from something other than this call's own arguments, so still
+   handle them:
 
    - `status: "found"` with `auto_recovered: true` — the mandatory-pair
      lookup missed for *this* client session, but a single prior session for

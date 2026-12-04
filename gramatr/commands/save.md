@@ -11,6 +11,7 @@ for `/gramatr:handoff save`, nothing more. SRP/DRY: SAVE mode has exactly one
 description, in `handoff.md`.
 
 Read `packages/mcp/commands/handoff.md`'s **SAVE mode** section and execute
-it exactly as written, including the `project_id` and `client_session_id`
-resolution steps and the pin-vs-resolved mismatch guard that precede it in
-that file. Do not improvise a different sequence here.
+it exactly as written, including the `project_id` resolution step, the
+`client_session_id` note (you don't resolve it — the proxy handles it), and
+the pin-vs-resolved mismatch guard that precede it in that file. Do not
+improvise a different sequence here.

@@ -45,4 +45,4 @@ https://gramatr.com
 
 ## Version
 
-0.45.9
+0.45.10

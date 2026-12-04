@@ -3047,8 +3047,8 @@ function getProcessPin(options = {}) {
 var import_meta = {};
 function resolveProxyVersion() {
   try {
-    if ("0.45.9") {
-      return "0.45.9";
+    if ("0.45.10") {
+      return "0.45.10";
     }
   } catch {
   }
@@ -3688,6 +3688,34 @@ async function handleMessage(msg) {
         if (text)
           writeSessionFile(text, routeCwd);
       } catch {
+      }
+      return response2;
+    }
+    if (params.name === "save") {
+      const toolArgs = params.arguments ?? {};
+      const hasClientSessionId = typeof toolArgs.client_session_id === "string" && toolArgs.client_session_id.length > 0;
+      if (!hasClientSessionId) {
+        const pin = getProcessPin()?.value;
+        if (pin)
+          toolArgs.client_session_id = pin;
+      }
+      const enriched = {
+        ...msg,
+        params: { ...params, arguments: toolArgs }
+      };
+      const { response: response2, httpStatus: httpStatus2 } = await forwardWithLadder(enriched);
+      process.stderr.write(`gr\u0101matr-proxy: tools/call save \u2192 HTTP ${httpStatus2}
+`);
+      if (httpStatus2 === 401) {
+        const healMessage = maybeHealDeadCredential(response2, httpStatus2);
+        return {
+          jsonrpc: "2.0",
+          id: msgId,
+          error: {
+            code: -32001,
+            message: healMessage ?? "gr\u0101matr: not authenticated \u2014 call gramatr_authenticate to connect"
+          }
+        };
       }
       return response2;
     }
