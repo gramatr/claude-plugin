@@ -3903,7 +3903,7 @@ async function chunkFlushTurns(turns, url, token, opts) {
 
 // dist/hooks/lib/handoff-seal.js
 var SEAL_TIMEOUT_MS = 8e3;
-async function sealHandoff(projectDir, input, fetchImpl = fetch) {
+async function sealHandoff(projectDir, input, fetchImpl = fetch, clientType = "claude-code") {
   let clientSessionId;
   try {
     const ownPinValue = getProcessPin()?.value;
@@ -3923,7 +3923,7 @@ async function sealHandoff(projectDir, input, fetchImpl = fetch) {
   if (flushResult === "error")
     return { status: "error" };
   const body = JSON.stringify({
-    client_type: "claude-code",
+    client_type: clientType,
     ...input.reason ? { reason: input.reason } : {},
     ...clientSessionId ? { client_session_id: clientSessionId } : {}
   });
@@ -3944,12 +3944,78 @@ async function sealHandoff(projectDir, input, fetchImpl = fetch) {
   }
 }
 
+// dist/hooks/lib/client-runtime.js
+function resolveHookClientRuntime(args = []) {
+  if (args.includes("--codex")) {
+    return {
+      clientType: "codex",
+      agentName: "Codex",
+      modeFlag: "--codex",
+      clearCommand: "/clear",
+      supportsHookedClear: true
+    };
+  }
+  if (args.includes("--gemini")) {
+    return {
+      clientType: "gemini_cli",
+      agentName: "Gemini CLI",
+      modeFlag: "--gemini",
+      clearCommand: null,
+      supportsHookedClear: false
+    };
+  }
+  if (args.includes("--claude-code")) {
+    return {
+      clientType: "claude_code",
+      agentName: "Claude Code",
+      modeFlag: "--claude-code",
+      clearCommand: "/clear",
+      supportsHookedClear: true
+    };
+  }
+  if (args.includes("--opencode")) {
+    return {
+      clientType: "opencode",
+      agentName: "OpenCode",
+      modeFlag: "--opencode",
+      clearCommand: null,
+      supportsHookedClear: false
+    };
+  }
+  throw new Error("Missing client runtime flag. Pass --claude-code, --codex, --gemini, or --opencode to identify the calling agent.");
+}
+function resolveClientTypeArg(args = []) {
+  let clientType;
+  try {
+    clientType = resolveHookClientRuntime(args).clientType;
+  } catch {
+    return "claude-code";
+  }
+  switch (clientType) {
+    case "codex":
+      return "codex";
+    case "gemini_cli":
+      return "gemini-cli";
+    case "opencode":
+      return "opencode";
+    case "claude_code":
+    default:
+      return "claude-code";
+  }
+}
+
 // dist/bin/precompact-seal.js
 function resolveProjectDir2(sessionId) {
   return resolveSessionRoot({ sessionId, clientType: "claude-code" });
 }
 async function runPrecompactSeal(input, fetchImpl = fetch, projectDir = resolveProjectDir2(input.session_id)) {
-  const outcome = await sealHandoff(projectDir, { session_id: input.session_id, reason: input.trigger }, fetchImpl);
+  const outcome = await sealHandoff(
+    projectDir,
+    { session_id: input.session_id, reason: input.trigger },
+    fetchImpl,
+    // #7731 bug 3 — same client_type parameterization as session-end-seal.ts.
+    resolveClientTypeArg(process.argv.slice(2))
+  );
   if (outcome.status === "sealed") {
     clearBufferedTurns(projectDir, input.session_id);
   }

@@ -89,7 +89,11 @@ prerequisite this command enforces.
      confirmation, re-call `restore` with
      `client_session_id: recovery_client_session_id` from the response. On a
      "no," treat it as `no_handoff` (below) rather than retrying.
-   - `status: "no_handoff"` — nothing to recover; go to Failure modes.
+   - `status: "no_handoff"` — nothing to recover; go to Failure modes. Check
+     `recovery_withheld` first (#7734-followup-2): when `true`, a live
+     roster sibling exists and a prior handoff is deliberately withheld
+     while it's active, never auto-adopted — that's a different one-line
+     report than a genuine fresh start (see Failure modes below).
 
 3. **Verify before you report.** This is the whole point of the command: the
    saved material is a snapshot, not a live read. Before telling the user
@@ -142,7 +146,11 @@ prerequisite this command enforces.
 ## Failure modes
 
 - **No handoff and no turns:** a fresh project, not an error — "Nothing to
-  restore — this looks like a fresh start for `<slug>`."
+  restore — this looks like a fresh start for `<slug>`." Unless the handoff
+  resource's `recovery_withheld:true` — then say instead, in one
+  non-blocking line, "Not resuming automatically — `<recovery_withheld_live_count>`
+  other session(s) for this project are live." Never ask the user to choose
+  and never treat it as an error either way.
 - **A resource errors:** fall back to whichever of handoff/turns did load;
   say plainly what didn't come through. Never claim a restore that didn't
   happen.

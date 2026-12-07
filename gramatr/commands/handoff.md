@@ -124,7 +124,15 @@ The response `status` branches three ways (same handling as `/gramatr:restore`
   `restore` with `client_session_id` set to the response's
   `recovery_client_session_id`. On "no," treat it as `no_handoff` below.
 - `status: "no_handoff"` — nothing to recover; use the no-handoff handling
-  below.
+  below. Check `recovery_withheld` first (#7734-followup-2): when `true`,
+  this is NOT the same as nothing ever having existed — a live roster
+  sibling exists and a prior handoff is deliberately not being offered
+  while it's active (never auto-adopted either way). Say so in one
+  non-blocking line instead of the plain no-handoff message, e.g. "Not
+  resuming automatically — `<recovery_withheld_live_count>` other
+  session(s) for this project are live." Do not ask the user to choose and
+  do not treat it as an error; just start fresh, as `no_handoff` normally
+  would, with that one extra line of context.
 
 If a handoff was returned, render it as markdown with these headings,
 preserving the saved prose verbatim:
@@ -147,8 +155,9 @@ preserving the saved prose verbatim:
 ```
 
 If the tool returns no handoff, say so plainly: "No handoff found for this
-project — this looks like a fresh start." Do not error, retry, or fabricate
-sections. Then add one hint:
+project — this looks like a fresh start." (Unless `recovery_withheld:true` —
+see above — in which case use that one-line form instead of this sentence.)
+Do not error, retry, or fabricate sections. Then add one hint:
 
 > If this project was recently rehomed or drifted, the handoff may live
 > under a pre-rehome `project_id` — run `/gramatr:gramatr project fix` to reunite it.
