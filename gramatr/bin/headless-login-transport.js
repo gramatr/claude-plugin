@@ -70,6 +70,13 @@ var init_config_runtime = __esm({
   }
 });
 
+// dist/hooks/lib/single-flight-lock.js
+var init_single_flight_lock = __esm({
+  "dist/hooks/lib/single-flight-lock.js"() {
+    "use strict";
+  }
+});
+
 // dist/hooks/lib/git-remote-parser.js
 var init_git_remote_parser = __esm({
   "dist/hooks/lib/git-remote-parser.js"() {
@@ -196,6 +203,7 @@ init_config_runtime();
 
 // dist/hooks/lib/bootstrap-recovery.js
 var import_node_fs = require("node:fs");
+init_single_flight_lock();
 var import_node_path = require("node:path");
 init_config_runtime();
 init_gramatr_hook_utils();

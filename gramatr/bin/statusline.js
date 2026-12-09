@@ -405,504 +405,6 @@ var init_dpop_key = __esm({
   }
 });
 
-// dist/hooks/lib/mint-credential-store.js
-function currentPlatform() {
-  return platformImpl ?? process.platform;
-}
-function scopedKeyringService(projectId) {
-  return `${KEYRING_SERVICE}:${projectId}`;
-}
-function scopedFileBackendName(projectId) {
-  return `${FILE_BACKEND_NAME}-${projectId}`;
-}
-function getFileBackendPath(projectId) {
-  return (0, import_node_path3.join)(getHomeDir(), ".gramatr", scopedFileBackendName(projectId));
-}
-function fileBackendForced() {
-  return isKeyringFileOnlyFromEnv();
-}
-function runKeyringCmd(cmd, args, input) {
-  try {
-    const res = spawnImpl(cmd, args, {
-      timeout: KEYRING_CMD_TIMEOUT_MS,
-      encoding: "utf8",
-      input,
-      // Never inherit stdio — keep secret bytes off the terminal.
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    if (!res || res.error || res.status !== 0)
-      return null;
-    return { stdout: res.stdout ?? "" };
-  } catch {
-    return null;
-  }
-}
-function macosWrite(secret, service) {
-  const res = runKeyringCmd("security", [
-    "add-generic-password",
-    "-a",
-    KEYRING_ACCOUNT,
-    "-s",
-    service,
-    "-U",
-    "-w",
-    secret
-  ]);
-  return res !== null;
-}
-function macosRead(service) {
-  const res = runKeyringCmd("security", [
-    "find-generic-password",
-    "-a",
-    KEYRING_ACCOUNT,
-    "-s",
-    service,
-    "-w"
-  ]);
-  if (!res)
-    return null;
-  const out = res.stdout.trim();
-  return out.length > 0 ? out : null;
-}
-function macosDelete(service) {
-  runKeyringCmd("security", [
-    "delete-generic-password",
-    "-a",
-    KEYRING_ACCOUNT,
-    "-s",
-    service
-  ]);
-}
-function secretToolWrite(secret, service) {
-  const res = runKeyringCmd("secret-tool", ["store", "--label", service, "service", service, "account", KEYRING_ACCOUNT], secret);
-  return res !== null;
-}
-function secretToolRead(service) {
-  const res = runKeyringCmd("secret-tool", [
-    "lookup",
-    "service",
-    service,
-    "account",
-    KEYRING_ACCOUNT
-  ]);
-  if (!res)
-    return null;
-  const out = res.stdout.trim();
-  return out.length > 0 ? out : null;
-}
-function secretToolDelete(service) {
-  runKeyringCmd("secret-tool", [
-    "clear",
-    "service",
-    service,
-    "account",
-    KEYRING_ACCOUNT
-  ]);
-}
-function windowsWrite(secret, service) {
-  const target = `${service}:${KEYRING_ACCOUNT}`;
-  const res = runKeyringCmd("cmdkey", [
-    `/generic:${target}`,
-    `/user:${KEYRING_ACCOUNT}`,
-    `/pass:${secret}`
-  ]);
-  return res !== null;
-}
-function windowsRead(service) {
-  const target = `${service}:${KEYRING_ACCOUNT}`;
-  const script = `$ErrorActionPreference='SilentlyContinue';[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime];try{$v=New-Object Windows.Security.Credentials.PasswordVault;$c=$v.Retrieve('${target}','${KEYRING_ACCOUNT}');$c.RetrievePassword();$c.Password}catch{''}`;
-  const res = runKeyringCmd("powershell", ["-NoProfile", "-Command", script]);
-  if (!res)
-    return null;
-  const out = res.stdout.trim();
-  return out.length > 0 ? out : null;
-}
-function windowsDelete(service) {
-  const target = `${service}:${KEYRING_ACCOUNT}`;
-  runKeyringCmd("cmdkey", [`/delete:${target}`]);
-}
-function fileWrite(record, dest) {
-  try {
-    const dir = (0, import_node_path3.join)(getHomeDir(), ".gramatr");
-    if (!(0, import_node_fs3.existsSync)(dir))
-      (0, import_node_fs3.mkdirSync)(dir, { recursive: true, mode: 448 });
-    const tmp = `${dest}.tmp.${process.pid}`;
-    (0, import_node_fs3.writeFileSync)(tmp, record, { encoding: "utf8", mode: 384 });
-    (0, import_node_fs3.renameSync)(tmp, dest);
-    try {
-      (0, import_node_fs3.chmodSync)(dest, 384);
-    } catch {
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-function fileRead(dest) {
-  try {
-    if (!(0, import_node_fs3.existsSync)(dest))
-      return null;
-    const raw = (0, import_node_fs3.readFileSync)(dest, "utf8").trim();
-    return raw.length > 0 ? raw : null;
-  } catch {
-    return null;
-  }
-}
-function fileDelete(dest) {
-  try {
-    (0, import_node_fs3.rmSync)(dest, { force: true });
-  } catch {
-  }
-}
-function nativeBackend() {
-  if (fileBackendForced())
-    return "file";
-  switch (currentPlatform()) {
-    case "darwin":
-      return "macos";
-    case "win32":
-      return "windows";
-    case "linux":
-      return "secret-tool";
-    default:
-      return "file";
-  }
-}
-function writeMintCredentialCore(record, service, filePath) {
-  const payload = JSON.stringify(record);
-  const backend = nativeBackend();
-  if (backend === "macos" && macosWrite(payload, service))
-    return "macos";
-  if (backend === "secret-tool" && secretToolWrite(payload, service))
-    return "secret-tool";
-  if (backend === "windows" && windowsWrite(payload, service))
-    return "windows";
-  return fileWrite(payload, filePath) ? "file" : "none";
-}
-function readMintCredentialCore(service, filePath) {
-  const backend = nativeBackend();
-  let raw = null;
-  if (backend === "macos")
-    raw = macosRead(service);
-  else if (backend === "secret-tool")
-    raw = secretToolRead(service);
-  else if (backend === "windows")
-    raw = windowsRead(service);
-  if (!raw)
-    raw = fileRead(filePath);
-  if (!raw)
-    return null;
-  try {
-    const parsed = JSON.parse(raw);
-    if (typeof parsed.token === "string" && parsed.token.length > 0 && typeof parsed.expires_at === "string" && parsed.expires_at.length > 0 && typeof parsed.device_id === "string" && parsed.device_id.length > 0) {
-      return { token: parsed.token, expires_at: parsed.expires_at, device_id: parsed.device_id };
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-function deleteMintCredentialCore(service, filePath) {
-  try {
-    macosDelete(service);
-  } catch {
-  }
-  try {
-    secretToolDelete(service);
-  } catch {
-  }
-  try {
-    windowsDelete(service);
-  } catch {
-  }
-  fileDelete(filePath);
-}
-function writeMintCredential(record, projectId) {
-  return writeMintCredentialCore(record, scopedKeyringService(projectId), getFileBackendPath(projectId));
-}
-function readMintCredential(projectId) {
-  return readMintCredentialCore(scopedKeyringService(projectId), getFileBackendPath(projectId));
-}
-function deleteMintCredential(projectId) {
-  deleteMintCredentialCore(scopedKeyringService(projectId), getFileBackendPath(projectId));
-}
-function writeDeviceMintCredential(record) {
-  return writeMintCredentialCore(record, KEYRING_SERVICE, getDeviceFileBackendPath());
-}
-function readDeviceMintCredential() {
-  return readMintCredentialCore(KEYRING_SERVICE, getDeviceFileBackendPath());
-}
-function deleteDeviceMintCredential() {
-  deleteMintCredentialCore(KEYRING_SERVICE, getDeviceFileBackendPath());
-}
-function getDeviceFileBackendPath() {
-  return (0, import_node_path3.join)(getHomeDir(), ".gramatr", FILE_BACKEND_NAME);
-}
-function isMintCredentialUsable(record, now2 = Date.now()) {
-  if (!record)
-    return false;
-  const exp = Date.parse(record.expires_at);
-  if (Number.isNaN(exp))
-    return false;
-  return exp - 6e4 > now2;
-}
-var import_node_child_process2, import_node_fs3, import_node_path3, spawnImpl, platformImpl, KEYRING_SERVICE, KEYRING_ACCOUNT, FILE_BACKEND_NAME, KEYRING_CMD_TIMEOUT_MS;
-var init_mint_credential_store = __esm({
-  "dist/hooks/lib/mint-credential-store.js"() {
-    "use strict";
-    import_node_child_process2 = require("node:child_process");
-    import_node_fs3 = require("node:fs");
-    import_node_path3 = require("node:path");
-    init_config_runtime();
-    spawnImpl = import_node_child_process2.spawnSync;
-    platformImpl = null;
-    KEYRING_SERVICE = "gramatr-mint-credential";
-    KEYRING_ACCOUNT = "gramatr";
-    FILE_BACKEND_NAME = ".mint-credential";
-    KEYRING_CMD_TIMEOUT_MS = 3e3;
-  }
-});
-
-// dist/hooks/lib/device-key.js
-function generateDeviceKeyPair() {
-  const { privateKey, publicKey } = generateEd25519KeyPair();
-  const publicJwk = toPublicJwk(publicKey);
-  const thumbprint = jwkThumbprint(publicJwk);
-  return { privateKey, publicKey, publicJwk, thumbprint };
-}
-function buildDeviceProof(keyPair, params) {
-  return buildCompactEnvelope(keyPair.privateKey, keyPair.publicJwk, DEVICE_JWT_TYP, {
-    nonce: params.nonce,
-    iat: params.iat ?? Math.floor(Date.now() / 1e3),
-    jti: params.jti ?? b64url((0, import_node_crypto2.randomBytes)(16)),
-    ...params.backend ? { backend: params.backend } : {}
-  });
-}
-var import_node_crypto2, DEVICE_JWT_TYP;
-var init_device_key = __esm({
-  "dist/hooks/lib/device-key.js"() {
-    "use strict";
-    init_dist();
-    import_node_crypto2 = require("node:crypto");
-    DEVICE_JWT_TYP = "device-key+jwt";
-  }
-});
-
-// dist/hooks/lib/device-key-store.js
-function currentPlatform2() {
-  return platformImpl2 ?? process.platform;
-}
-function toBackendKind(backend) {
-  return backend === "macos" || backend === "secret-tool" || backend === "windows" ? "keychain" : "file";
-}
-function runKeyringCmd2(cmd, args, input) {
-  try {
-    const res = spawnImpl2(cmd, args, {
-      timeout: KEYRING_CMD_TIMEOUT_MS2,
-      encoding: "utf8",
-      input,
-      // Never inherit stdio — keep secret bytes off the terminal.
-      stdio: ["pipe", "pipe", "pipe"]
-    });
-    if (!res || res.error || res.status !== 0)
-      return null;
-    return { stdout: res.stdout ?? "" };
-  } catch {
-    return null;
-  }
-}
-function macosWrite2(secret) {
-  const res = runKeyringCmd2("security", [
-    "add-generic-password",
-    "-a",
-    KEYRING_ACCOUNT2,
-    "-s",
-    KEYRING_SERVICE2,
-    "-U",
-    "-w",
-    secret
-  ]);
-  return res !== null;
-}
-function macosRead2() {
-  const res = runKeyringCmd2("security", [
-    "find-generic-password",
-    "-a",
-    KEYRING_ACCOUNT2,
-    "-s",
-    KEYRING_SERVICE2,
-    "-w"
-  ]);
-  if (!res)
-    return null;
-  const out = res.stdout.trim();
-  return out.length > 0 ? out : null;
-}
-function secretToolWrite2(secret) {
-  const res = runKeyringCmd2("secret-tool", ["store", "--label", KEYRING_SERVICE2, "service", KEYRING_SERVICE2, "account", KEYRING_ACCOUNT2], secret);
-  return res !== null;
-}
-function secretToolRead2() {
-  const res = runKeyringCmd2("secret-tool", [
-    "lookup",
-    "service",
-    KEYRING_SERVICE2,
-    "account",
-    KEYRING_ACCOUNT2
-  ]);
-  if (!res)
-    return null;
-  const out = res.stdout.trim();
-  return out.length > 0 ? out : null;
-}
-function windowsWrite2(secret) {
-  const target = `${KEYRING_SERVICE2}:${KEYRING_ACCOUNT2}`;
-  const res = runKeyringCmd2("cmdkey", [
-    `/generic:${target}`,
-    `/user:${KEYRING_ACCOUNT2}`,
-    `/pass:${secret}`
-  ]);
-  return res !== null;
-}
-function windowsRead2() {
-  const target = `${KEYRING_SERVICE2}:${KEYRING_ACCOUNT2}`;
-  const script = `$ErrorActionPreference='SilentlyContinue';[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime];try{$v=New-Object Windows.Security.Credentials.PasswordVault;$c=$v.Retrieve('${target}','${KEYRING_ACCOUNT2}');$c.RetrievePassword();$c.Password}catch{''}`;
-  const res = runKeyringCmd2("powershell", ["-NoProfile", "-Command", script]);
-  if (!res)
-    return null;
-  const out = res.stdout.trim();
-  return out.length > 0 ? out : null;
-}
-function fileWrite2(record) {
-  try {
-    const dir = (0, import_node_path4.join)(getHomeDir(), ".gramatr");
-    if (!(0, import_node_fs4.existsSync)(dir))
-      (0, import_node_fs4.mkdirSync)(dir, { recursive: true, mode: 448 });
-    const dest = getFileBackendPath2();
-    const tmp = `${dest}.tmp.${process.pid}`;
-    (0, import_node_fs4.writeFileSync)(tmp, record, { encoding: "utf8", mode: 384 });
-    (0, import_node_fs4.renameSync)(tmp, dest);
-    try {
-      (0, import_node_fs4.chmodSync)(dest, 384);
-    } catch {
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-function fileRead2() {
-  try {
-    const dest = getFileBackendPath2();
-    if (!(0, import_node_fs4.existsSync)(dest))
-      return null;
-    const raw = (0, import_node_fs4.readFileSync)(dest, "utf8").trim();
-    return raw.length > 0 ? raw : null;
-  } catch {
-    return null;
-  }
-}
-function getFileBackendPath2() {
-  return (0, import_node_path4.join)(getHomeDir(), ".gramatr", FILE_BACKEND_NAME2);
-}
-function fileBackendForced2() {
-  return isKeyringFileOnlyFromEnv();
-}
-function nativeBackend2() {
-  if (fileBackendForced2())
-    return "file";
-  switch (currentPlatform2()) {
-    case "darwin":
-      return "macos";
-    case "win32":
-      return "windows";
-    case "linux":
-      return "secret-tool";
-    default:
-      return "file";
-  }
-}
-function reconstructDeviceKeyPair(privateJwk) {
-  const privateKey = (0, import_node_crypto3.createPrivateKey)({ key: privateJwk, format: "jwk" });
-  const publicKey = (0, import_node_crypto3.createPublicKey)(privateKey);
-  const publicJwk = toPublicJwk(publicKey);
-  const thumbprint = jwkThumbprint(publicJwk);
-  return { privateKey, publicKey, publicJwk, thumbprint };
-}
-function writeDeviceKey(keyPair) {
-  const privateJwk = keyPair.privateKey.export({ format: "jwk" });
-  const payload = JSON.stringify({ privateJwk });
-  const backend = nativeBackend2();
-  if (backend === "macos" && macosWrite2(payload))
-    return "macos";
-  if (backend === "secret-tool" && secretToolWrite2(payload))
-    return "secret-tool";
-  if (backend === "windows" && windowsWrite2(payload))
-    return "windows";
-  return fileWrite2(payload) ? "file" : "none";
-}
-function readDeviceKey() {
-  const backend = nativeBackend2();
-  let raw = null;
-  let servedBy = "none";
-  if (backend === "macos") {
-    raw = macosRead2();
-    if (raw)
-      servedBy = "macos";
-  } else if (backend === "secret-tool") {
-    raw = secretToolRead2();
-    if (raw)
-      servedBy = "secret-tool";
-  } else if (backend === "windows") {
-    raw = windowsRead2();
-    if (raw)
-      servedBy = "windows";
-  }
-  if (!raw) {
-    raw = fileRead2();
-    if (raw)
-      servedBy = "file";
-  }
-  if (!raw)
-    return null;
-  try {
-    const parsed = JSON.parse(raw);
-    const jwk = parsed.privateJwk;
-    if (!jwk || jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string" || jwk.x.length === 0 || typeof jwk.d !== "string" || jwk.d.length === 0) {
-      return null;
-    }
-    return { keyPair: reconstructDeviceKeyPair(jwk), backend: toBackendKind(servedBy) };
-  } catch {
-    return null;
-  }
-}
-function getOrCreateDeviceKeyPair() {
-  const existing = readDeviceKey();
-  if (existing)
-    return existing;
-  const keyPair = generateDeviceKeyPair();
-  const backend = writeDeviceKey(keyPair);
-  return { keyPair, backend: toBackendKind(backend) };
-}
-var import_node_child_process3, import_node_fs4, import_node_path4, import_node_crypto3, spawnImpl2, platformImpl2, KEYRING_SERVICE2, KEYRING_ACCOUNT2, FILE_BACKEND_NAME2, KEYRING_CMD_TIMEOUT_MS2;
-var init_device_key_store = __esm({
-  "dist/hooks/lib/device-key-store.js"() {
-    "use strict";
-    import_node_child_process3 = require("node:child_process");
-    import_node_fs4 = require("node:fs");
-    import_node_path4 = require("node:path");
-    import_node_crypto3 = require("node:crypto");
-    init_config_runtime();
-    init_device_key();
-    spawnImpl2 = import_node_child_process3.spawnSync;
-    platformImpl2 = null;
-    KEYRING_SERVICE2 = "gramatr-device-key";
-    KEYRING_ACCOUNT2 = "gramatr";
-    FILE_BACKEND_NAME2 = ".device-key";
-    KEYRING_CMD_TIMEOUT_MS2 = 3e3;
-  }
-});
-
 // ../../node_modules/.pnpm/graceful-fs@4.2.11/node_modules/graceful-fs/polyfills.js
 var require_polyfills = __commonJS({
   "../../node_modules/.pnpm/graceful-fs@4.2.11/node_modules/graceful-fs/polyfills.js"(exports2, module2) {
@@ -2480,6 +1982,547 @@ var require_proper_lockfile = __commonJS({
   }
 });
 
+// dist/hooks/lib/single-flight-lock.js
+async function withSingleFlightLock(lockPath, opts, fn) {
+  let release = null;
+  try {
+    const dir = (0, import_node_path3.dirname)(lockPath);
+    if (!(0, import_node_fs3.existsSync)(dir))
+      (0, import_node_fs3.mkdirSync)(dir, { recursive: true, mode: 448 });
+    if (!(0, import_node_fs3.existsSync)(lockPath))
+      (0, import_node_fs3.writeFileSync)(lockPath, "", { mode: 384 });
+    const lockfile = await Promise.resolve().then(() => __toESM(require_proper_lockfile(), 1));
+    release = await lockfile.default.lock(lockPath, {
+      retries: {
+        retries: 1e3,
+        // bounded by maxRetryTime, not by count
+        factor: 1.5,
+        minTimeout: 25,
+        maxTimeout: 400,
+        randomize: true,
+        maxRetryTime: opts.waitMs
+      },
+      stale: opts.staleMs
+    });
+  } catch {
+    return { acquired: false };
+  }
+  try {
+    return { acquired: true, value: await fn() };
+  } finally {
+    try {
+      await release();
+    } catch {
+    }
+  }
+}
+var import_node_fs3, import_node_path3;
+var init_single_flight_lock = __esm({
+  "dist/hooks/lib/single-flight-lock.js"() {
+    "use strict";
+    import_node_fs3 = require("node:fs");
+    import_node_path3 = require("node:path");
+  }
+});
+
+// dist/hooks/lib/mint-credential-store.js
+function currentPlatform() {
+  return platformImpl ?? process.platform;
+}
+function scopedKeyringService(projectId) {
+  return `${KEYRING_SERVICE}:${projectId}`;
+}
+function scopedFileBackendName(projectId) {
+  return `${FILE_BACKEND_NAME}-${projectId}`;
+}
+function getFileBackendPath(projectId) {
+  return (0, import_node_path4.join)(getHomeDir(), ".gramatr", scopedFileBackendName(projectId));
+}
+function fileBackendForced() {
+  return isKeyringFileOnlyFromEnv();
+}
+function runKeyringCmd(cmd, args, input) {
+  try {
+    const res = spawnImpl(cmd, args, {
+      timeout: KEYRING_CMD_TIMEOUT_MS,
+      encoding: "utf8",
+      input,
+      // Never inherit stdio — keep secret bytes off the terminal.
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    if (!res || res.error || res.status !== 0)
+      return null;
+    return { stdout: res.stdout ?? "" };
+  } catch {
+    return null;
+  }
+}
+function macosWrite(secret, service) {
+  const res = runKeyringCmd("security", [
+    "add-generic-password",
+    "-a",
+    KEYRING_ACCOUNT,
+    "-s",
+    service,
+    "-U",
+    "-w",
+    secret
+  ]);
+  return res !== null;
+}
+function macosRead(service) {
+  const res = runKeyringCmd("security", [
+    "find-generic-password",
+    "-a",
+    KEYRING_ACCOUNT,
+    "-s",
+    service,
+    "-w"
+  ]);
+  if (!res)
+    return null;
+  const out = res.stdout.trim();
+  return out.length > 0 ? out : null;
+}
+function macosDelete(service) {
+  runKeyringCmd("security", [
+    "delete-generic-password",
+    "-a",
+    KEYRING_ACCOUNT,
+    "-s",
+    service
+  ]);
+}
+function secretToolWrite(secret, service) {
+  const res = runKeyringCmd("secret-tool", ["store", "--label", service, "service", service, "account", KEYRING_ACCOUNT], secret);
+  return res !== null;
+}
+function secretToolRead(service) {
+  const res = runKeyringCmd("secret-tool", [
+    "lookup",
+    "service",
+    service,
+    "account",
+    KEYRING_ACCOUNT
+  ]);
+  if (!res)
+    return null;
+  const out = res.stdout.trim();
+  return out.length > 0 ? out : null;
+}
+function secretToolDelete(service) {
+  runKeyringCmd("secret-tool", [
+    "clear",
+    "service",
+    service,
+    "account",
+    KEYRING_ACCOUNT
+  ]);
+}
+function windowsWrite(secret, service) {
+  const target = `${service}:${KEYRING_ACCOUNT}`;
+  const res = runKeyringCmd("cmdkey", [
+    `/generic:${target}`,
+    `/user:${KEYRING_ACCOUNT}`,
+    `/pass:${secret}`
+  ]);
+  return res !== null;
+}
+function windowsRead(service) {
+  const target = `${service}:${KEYRING_ACCOUNT}`;
+  const script = `$ErrorActionPreference='SilentlyContinue';[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime];try{$v=New-Object Windows.Security.Credentials.PasswordVault;$c=$v.Retrieve('${target}','${KEYRING_ACCOUNT}');$c.RetrievePassword();$c.Password}catch{''}`;
+  const res = runKeyringCmd("powershell", ["-NoProfile", "-Command", script]);
+  if (!res)
+    return null;
+  const out = res.stdout.trim();
+  return out.length > 0 ? out : null;
+}
+function windowsDelete(service) {
+  const target = `${service}:${KEYRING_ACCOUNT}`;
+  runKeyringCmd("cmdkey", [`/delete:${target}`]);
+}
+function fileWrite(record, dest) {
+  try {
+    const dir = (0, import_node_path4.join)(getHomeDir(), ".gramatr");
+    if (!(0, import_node_fs4.existsSync)(dir))
+      (0, import_node_fs4.mkdirSync)(dir, { recursive: true, mode: 448 });
+    const tmp = `${dest}.tmp.${process.pid}`;
+    (0, import_node_fs4.writeFileSync)(tmp, record, { encoding: "utf8", mode: 384 });
+    (0, import_node_fs4.renameSync)(tmp, dest);
+    try {
+      (0, import_node_fs4.chmodSync)(dest, 384);
+    } catch {
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function fileRead(dest) {
+  try {
+    if (!(0, import_node_fs4.existsSync)(dest))
+      return null;
+    const raw = (0, import_node_fs4.readFileSync)(dest, "utf8").trim();
+    return raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+function fileDelete(dest) {
+  try {
+    (0, import_node_fs4.rmSync)(dest, { force: true });
+  } catch {
+  }
+}
+function nativeBackend() {
+  if (fileBackendForced())
+    return "file";
+  switch (currentPlatform()) {
+    case "darwin":
+      return "macos";
+    case "win32":
+      return "windows";
+    case "linux":
+      return "secret-tool";
+    default:
+      return "file";
+  }
+}
+function writeMintCredentialCore(record, service, filePath) {
+  const payload = JSON.stringify(record);
+  const backend = nativeBackend();
+  if (backend === "macos" && macosWrite(payload, service))
+    return "macos";
+  if (backend === "secret-tool" && secretToolWrite(payload, service))
+    return "secret-tool";
+  if (backend === "windows" && windowsWrite(payload, service))
+    return "windows";
+  return fileWrite(payload, filePath) ? "file" : "none";
+}
+function readMintCredentialCore(service, filePath) {
+  const backend = nativeBackend();
+  let raw = null;
+  if (backend === "macos")
+    raw = macosRead(service);
+  else if (backend === "secret-tool")
+    raw = secretToolRead(service);
+  else if (backend === "windows")
+    raw = windowsRead(service);
+  if (!raw)
+    raw = fileRead(filePath);
+  if (!raw)
+    return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (typeof parsed.token === "string" && parsed.token.length > 0 && typeof parsed.expires_at === "string" && parsed.expires_at.length > 0 && typeof parsed.device_id === "string" && parsed.device_id.length > 0) {
+      return { token: parsed.token, expires_at: parsed.expires_at, device_id: parsed.device_id };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+function deleteMintCredentialCore(service, filePath) {
+  try {
+    macosDelete(service);
+  } catch {
+  }
+  try {
+    secretToolDelete(service);
+  } catch {
+  }
+  try {
+    windowsDelete(service);
+  } catch {
+  }
+  fileDelete(filePath);
+}
+function writeMintCredential(record, projectId) {
+  return writeMintCredentialCore(record, scopedKeyringService(projectId), getFileBackendPath(projectId));
+}
+function readMintCredential(projectId) {
+  return readMintCredentialCore(scopedKeyringService(projectId), getFileBackendPath(projectId));
+}
+function deleteMintCredential(projectId) {
+  deleteMintCredentialCore(scopedKeyringService(projectId), getFileBackendPath(projectId));
+}
+function writeDeviceMintCredential(record) {
+  return writeMintCredentialCore(record, KEYRING_SERVICE, getDeviceFileBackendPath());
+}
+function readDeviceMintCredential() {
+  return readMintCredentialCore(KEYRING_SERVICE, getDeviceFileBackendPath());
+}
+function deleteDeviceMintCredential() {
+  deleteMintCredentialCore(KEYRING_SERVICE, getDeviceFileBackendPath());
+}
+function getDeviceFileBackendPath() {
+  return (0, import_node_path4.join)(getHomeDir(), ".gramatr", FILE_BACKEND_NAME);
+}
+function isMintCredentialUsable(record, now2 = Date.now()) {
+  if (!record)
+    return false;
+  const exp = Date.parse(record.expires_at);
+  if (Number.isNaN(exp))
+    return false;
+  return exp - 6e4 > now2;
+}
+var import_node_child_process2, import_node_fs4, import_node_path4, spawnImpl, platformImpl, KEYRING_SERVICE, KEYRING_ACCOUNT, FILE_BACKEND_NAME, KEYRING_CMD_TIMEOUT_MS;
+var init_mint_credential_store = __esm({
+  "dist/hooks/lib/mint-credential-store.js"() {
+    "use strict";
+    import_node_child_process2 = require("node:child_process");
+    import_node_fs4 = require("node:fs");
+    import_node_path4 = require("node:path");
+    init_config_runtime();
+    spawnImpl = import_node_child_process2.spawnSync;
+    platformImpl = null;
+    KEYRING_SERVICE = "gramatr-mint-credential";
+    KEYRING_ACCOUNT = "gramatr";
+    FILE_BACKEND_NAME = ".mint-credential";
+    KEYRING_CMD_TIMEOUT_MS = 3e3;
+  }
+});
+
+// dist/hooks/lib/device-key.js
+function generateDeviceKeyPair() {
+  const { privateKey, publicKey } = generateEd25519KeyPair();
+  const publicJwk = toPublicJwk(publicKey);
+  const thumbprint = jwkThumbprint(publicJwk);
+  return { privateKey, publicKey, publicJwk, thumbprint };
+}
+function buildDeviceProof(keyPair, params) {
+  return buildCompactEnvelope(keyPair.privateKey, keyPair.publicJwk, DEVICE_JWT_TYP, {
+    nonce: params.nonce,
+    iat: params.iat ?? Math.floor(Date.now() / 1e3),
+    jti: params.jti ?? b64url((0, import_node_crypto2.randomBytes)(16)),
+    ...params.backend ? { backend: params.backend } : {}
+  });
+}
+var import_node_crypto2, DEVICE_JWT_TYP;
+var init_device_key = __esm({
+  "dist/hooks/lib/device-key.js"() {
+    "use strict";
+    init_dist();
+    import_node_crypto2 = require("node:crypto");
+    DEVICE_JWT_TYP = "device-key+jwt";
+  }
+});
+
+// dist/hooks/lib/device-key-store.js
+function currentPlatform2() {
+  return platformImpl2 ?? process.platform;
+}
+function toBackendKind(backend) {
+  return backend === "macos" || backend === "secret-tool" || backend === "windows" ? "keychain" : "file";
+}
+function runKeyringCmd2(cmd, args, input) {
+  try {
+    const res = spawnImpl2(cmd, args, {
+      timeout: KEYRING_CMD_TIMEOUT_MS2,
+      encoding: "utf8",
+      input,
+      // Never inherit stdio — keep secret bytes off the terminal.
+      stdio: ["pipe", "pipe", "pipe"]
+    });
+    if (!res || res.error || res.status !== 0)
+      return null;
+    return { stdout: res.stdout ?? "" };
+  } catch {
+    return null;
+  }
+}
+function macosWrite2(secret) {
+  const res = runKeyringCmd2("security", [
+    "add-generic-password",
+    "-a",
+    KEYRING_ACCOUNT2,
+    "-s",
+    KEYRING_SERVICE2,
+    "-U",
+    "-w",
+    secret
+  ]);
+  return res !== null;
+}
+function macosRead2() {
+  const res = runKeyringCmd2("security", [
+    "find-generic-password",
+    "-a",
+    KEYRING_ACCOUNT2,
+    "-s",
+    KEYRING_SERVICE2,
+    "-w"
+  ]);
+  if (!res)
+    return null;
+  const out = res.stdout.trim();
+  return out.length > 0 ? out : null;
+}
+function secretToolWrite2(secret) {
+  const res = runKeyringCmd2("secret-tool", ["store", "--label", KEYRING_SERVICE2, "service", KEYRING_SERVICE2, "account", KEYRING_ACCOUNT2], secret);
+  return res !== null;
+}
+function secretToolRead2() {
+  const res = runKeyringCmd2("secret-tool", [
+    "lookup",
+    "service",
+    KEYRING_SERVICE2,
+    "account",
+    KEYRING_ACCOUNT2
+  ]);
+  if (!res)
+    return null;
+  const out = res.stdout.trim();
+  return out.length > 0 ? out : null;
+}
+function windowsWrite2(secret) {
+  const target = `${KEYRING_SERVICE2}:${KEYRING_ACCOUNT2}`;
+  const res = runKeyringCmd2("cmdkey", [
+    `/generic:${target}`,
+    `/user:${KEYRING_ACCOUNT2}`,
+    `/pass:${secret}`
+  ]);
+  return res !== null;
+}
+function windowsRead2() {
+  const target = `${KEYRING_SERVICE2}:${KEYRING_ACCOUNT2}`;
+  const script = `$ErrorActionPreference='SilentlyContinue';[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime];try{$v=New-Object Windows.Security.Credentials.PasswordVault;$c=$v.Retrieve('${target}','${KEYRING_ACCOUNT2}');$c.RetrievePassword();$c.Password}catch{''}`;
+  const res = runKeyringCmd2("powershell", ["-NoProfile", "-Command", script]);
+  if (!res)
+    return null;
+  const out = res.stdout.trim();
+  return out.length > 0 ? out : null;
+}
+function fileWrite2(record) {
+  try {
+    const dir = (0, import_node_path5.join)(getHomeDir(), ".gramatr");
+    if (!(0, import_node_fs5.existsSync)(dir))
+      (0, import_node_fs5.mkdirSync)(dir, { recursive: true, mode: 448 });
+    const dest = getFileBackendPath2();
+    const tmp = `${dest}.tmp.${process.pid}`;
+    (0, import_node_fs5.writeFileSync)(tmp, record, { encoding: "utf8", mode: 384 });
+    (0, import_node_fs5.renameSync)(tmp, dest);
+    try {
+      (0, import_node_fs5.chmodSync)(dest, 384);
+    } catch {
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+function fileRead2() {
+  try {
+    const dest = getFileBackendPath2();
+    if (!(0, import_node_fs5.existsSync)(dest))
+      return null;
+    const raw = (0, import_node_fs5.readFileSync)(dest, "utf8").trim();
+    return raw.length > 0 ? raw : null;
+  } catch {
+    return null;
+  }
+}
+function getFileBackendPath2() {
+  return (0, import_node_path5.join)(getHomeDir(), ".gramatr", FILE_BACKEND_NAME2);
+}
+function fileBackendForced2() {
+  return isKeyringFileOnlyFromEnv();
+}
+function nativeBackend2() {
+  if (fileBackendForced2())
+    return "file";
+  switch (currentPlatform2()) {
+    case "darwin":
+      return "macos";
+    case "win32":
+      return "windows";
+    case "linux":
+      return "secret-tool";
+    default:
+      return "file";
+  }
+}
+function reconstructDeviceKeyPair(privateJwk) {
+  const privateKey = (0, import_node_crypto3.createPrivateKey)({ key: privateJwk, format: "jwk" });
+  const publicKey = (0, import_node_crypto3.createPublicKey)(privateKey);
+  const publicJwk = toPublicJwk(publicKey);
+  const thumbprint = jwkThumbprint(publicJwk);
+  return { privateKey, publicKey, publicJwk, thumbprint };
+}
+function writeDeviceKey(keyPair) {
+  const privateJwk = keyPair.privateKey.export({ format: "jwk" });
+  const payload = JSON.stringify({ privateJwk });
+  const backend = nativeBackend2();
+  if (backend === "macos" && macosWrite2(payload))
+    return "macos";
+  if (backend === "secret-tool" && secretToolWrite2(payload))
+    return "secret-tool";
+  if (backend === "windows" && windowsWrite2(payload))
+    return "windows";
+  return fileWrite2(payload) ? "file" : "none";
+}
+function readDeviceKey() {
+  const backend = nativeBackend2();
+  let raw = null;
+  let servedBy = "none";
+  if (backend === "macos") {
+    raw = macosRead2();
+    if (raw)
+      servedBy = "macos";
+  } else if (backend === "secret-tool") {
+    raw = secretToolRead2();
+    if (raw)
+      servedBy = "secret-tool";
+  } else if (backend === "windows") {
+    raw = windowsRead2();
+    if (raw)
+      servedBy = "windows";
+  }
+  if (!raw) {
+    raw = fileRead2();
+    if (raw)
+      servedBy = "file";
+  }
+  if (!raw)
+    return null;
+  try {
+    const parsed = JSON.parse(raw);
+    const jwk = parsed.privateJwk;
+    if (!jwk || jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.x !== "string" || jwk.x.length === 0 || typeof jwk.d !== "string" || jwk.d.length === 0) {
+      return null;
+    }
+    return { keyPair: reconstructDeviceKeyPair(jwk), backend: toBackendKind(servedBy) };
+  } catch {
+    return null;
+  }
+}
+function getOrCreateDeviceKeyPair() {
+  const existing = readDeviceKey();
+  if (existing)
+    return existing;
+  const keyPair = generateDeviceKeyPair();
+  const backend = writeDeviceKey(keyPair);
+  return { keyPair, backend: toBackendKind(backend) };
+}
+var import_node_child_process3, import_node_fs5, import_node_path5, import_node_crypto3, spawnImpl2, platformImpl2, KEYRING_SERVICE2, KEYRING_ACCOUNT2, FILE_BACKEND_NAME2, KEYRING_CMD_TIMEOUT_MS2;
+var init_device_key_store = __esm({
+  "dist/hooks/lib/device-key-store.js"() {
+    "use strict";
+    import_node_child_process3 = require("node:child_process");
+    import_node_fs5 = require("node:fs");
+    import_node_path5 = require("node:path");
+    import_node_crypto3 = require("node:crypto");
+    init_config_runtime();
+    init_device_key();
+    spawnImpl2 = import_node_child_process3.spawnSync;
+    platformImpl2 = null;
+    KEYRING_SERVICE2 = "gramatr-device-key";
+    KEYRING_ACCOUNT2 = "gramatr";
+    FILE_BACKEND_NAME2 = ".device-key";
+    KEYRING_CMD_TIMEOUT_MS2 = 3e3;
+  }
+});
+
 // dist/hooks/lib/mint-session-token.js
 var mint_session_token_exports = {};
 __export(mint_session_token_exports, {
@@ -2506,31 +2549,8 @@ function normalizeRotatedCredential(block) {
   return null;
 }
 async function withMintLock(projectDir, fn) {
-  const dir = (0, import_node_path5.join)(projectDir, ".gramatr");
-  try {
-    if (!(0, import_node_fs5.existsSync)(dir))
-      (0, import_node_fs5.mkdirSync)(dir, { recursive: true, mode: 448 });
-    const lockPath = (0, import_node_path5.join)(dir, MINT_LOCK_FILE);
-    if (!(0, import_node_fs5.existsSync)(lockPath))
-      (0, import_node_fs5.writeFileSync)(lockPath, "", { mode: 384 });
-    const lockfile = await Promise.resolve().then(() => __toESM(require_proper_lockfile(), 1));
-    let release = null;
-    try {
-      release = await lockfile.default.lock(lockPath, {
-        retries: { retries: 10, minTimeout: 10, maxTimeout: 200 },
-        stale: MINT_LOCK_STALE_MS
-      });
-    } catch {
-      return await fn();
-    }
-    try {
-      return await fn();
-    } finally {
-      await release();
-    }
-  } catch {
-    return await fn();
-  }
+  const result = await withSingleFlightLock((0, import_node_path6.join)(projectDir, ".gramatr", MINT_LOCK_FILE), { staleMs: MINT_LOCK_STALE_MS, waitMs: MINT_LOCK_WAIT_MS }, fn);
+  return result.acquired ? result.value : { status: "error" };
 }
 function resolveProjectIdForMint(projectDir) {
   try {
@@ -2608,12 +2628,12 @@ async function mintSessionRestTokenFromKeyring(projectDir, baseUrl, fetchImpl = 
     return { status: "minted", file };
   });
 }
-var import_node_fs5, import_node_path5, MINT_TIMEOUT_MS, MINT_LOCK_FILE, MINT_LOCK_STALE_MS;
+var import_node_path6, MINT_TIMEOUT_MS, MINT_LOCK_FILE, MINT_LOCK_STALE_MS, MINT_LOCK_WAIT_MS;
 var init_mint_session_token = __esm({
   "dist/hooks/lib/mint-session-token.js"() {
     "use strict";
-    import_node_fs5 = require("node:fs");
-    import_node_path5 = require("node:path");
+    init_single_flight_lock();
+    import_node_path6 = require("node:path");
     init_session_rest_token();
     init_mint_credential_store();
     init_project_state();
@@ -2621,7 +2641,8 @@ var init_mint_session_token = __esm({
     init_device_key_store();
     MINT_TIMEOUT_MS = 3e3;
     MINT_LOCK_FILE = ".session-mint.lock";
-    MINT_LOCK_STALE_MS = 5e3;
+    MINT_LOCK_STALE_MS = 1e4;
+    MINT_LOCK_WAIT_MS = 6e3;
   }
 });
 
@@ -3167,7 +3188,7 @@ __export(proxy_token_ladder_exports, {
   writeProxyToken: () => writeProxyToken
 });
 function getProxyTokenPath(dataDir) {
-  return (0, import_node_path6.join)(dataDir, TOKEN_FILE);
+  return (0, import_node_path7.join)(dataDir, TOKEN_FILE);
 }
 function readProxyToken(dataDir) {
   try {
@@ -3248,7 +3269,7 @@ async function withMintLock2(dataDir, fn) {
   try {
     if (!(0, import_node_fs6.existsSync)(dataDir))
       (0, import_node_fs6.mkdirSync)(dataDir, { recursive: true });
-    const lockPath = (0, import_node_path6.join)(dataDir, MINT_LOCK_FILE2);
+    const lockPath = (0, import_node_path7.join)(dataDir, MINT_LOCK_FILE2);
     if (!(0, import_node_fs6.existsSync)(lockPath))
       (0, import_node_fs6.writeFileSync)(lockPath, "", { mode: 384 });
     const lockfile = await Promise.resolve().then(() => __toESM(require_proper_lockfile(), 1));
@@ -3346,12 +3367,12 @@ async function ensureFreshProxyToken(dataDir, baseUrl, fetchImpl = fetch, now2 =
     return outcome.record;
   return current;
 }
-var import_node_fs6, import_node_path6, SESSION_REST_TOKEN_PREFIX, TOKEN_FILE, MINT_TIMEOUT_MS2, PROXY_TOKEN_PROACTIVE_RENEW_FRACTION, MINT_LOCK_FILE2, MINT_LOCK_STALE_MS2;
+var import_node_fs6, import_node_path7, SESSION_REST_TOKEN_PREFIX, TOKEN_FILE, MINT_TIMEOUT_MS2, PROXY_TOKEN_PROACTIVE_RENEW_FRACTION, MINT_LOCK_FILE2, MINT_LOCK_STALE_MS2;
 var init_proxy_token_ladder = __esm({
   "dist/hooks/lib/proxy-token-ladder.js"() {
     "use strict";
     import_node_fs6 = require("node:fs");
-    import_node_path6 = require("node:path");
+    import_node_path7 = require("node:path");
     init_session_rest_token();
     init_mint_credential_store();
     init_device_key();
@@ -3371,9 +3392,9 @@ function sanitizeClientSessionIdForFilename(clientSessionId) {
 }
 function getSessionTokenPath(projectDir, clientSessionId) {
   if (clientSessionId) {
-    return (0, import_node_path7.join)(projectDir, GRAMATR_DIR2, SESSION_TOKEN_SIDECAR_DIR, `${sanitizeClientSessionIdForFilename(clientSessionId)}.session`);
+    return (0, import_node_path8.join)(projectDir, GRAMATR_DIR2, SESSION_TOKEN_SIDECAR_DIR, `${sanitizeClientSessionIdForFilename(clientSessionId)}.session`);
   }
-  return (0, import_node_path7.join)(projectDir, GRAMATR_DIR2, SESSION_FILE);
+  return (0, import_node_path8.join)(projectDir, GRAMATR_DIR2, SESSION_FILE);
 }
 function normalizeRestTokenBlock(block) {
   if (!block || typeof block !== "object")
@@ -3393,7 +3414,7 @@ function normalizeRestTokenBlock(block) {
 }
 function writeSessionToken(projectDir, file, clientSessionId) {
   const dest = getSessionTokenPath(projectDir, clientSessionId);
-  const dir = (0, import_node_path7.dirname)(dest);
+  const dir = (0, import_node_path8.dirname)(dest);
   if (!(0, import_node_fs7.existsSync)(dir)) {
     (0, import_node_fs7.mkdirSync)(dir, { recursive: true, mode: 448 });
   }
@@ -3448,7 +3469,7 @@ function shouldProactivelyRenew(file, now2 = Date.now()) {
   if (lifetime <= 0)
     return false;
   const elapsed = now2 - start;
-  return elapsed >= lifetime * SESSION_TOKEN_PROACTIVE_RENEW_FRACTION;
+  return elapsed >= lifetime * SESSION_PROACTIVE_RENEW_AT_FRACTION;
 }
 function deleteSessionToken(projectDir, clientSessionId) {
   try {
@@ -3591,17 +3612,17 @@ async function resolveUsableRestCredential(projectDir, fetchImpl = fetch, now2 =
   }
   return resolveUsableSessionToken(projectDir, fetchImpl, now2, clientSessionId);
 }
-var import_node_fs7, import_node_path7, GRAMATR_DIR2, SESSION_FILE, SESSION_TOKEN_EXPIRY_SKEW_MS, SESSION_TOKEN_PROACTIVE_RENEW_FRACTION, RENEW_TIMEOUT_MS, SESSION_TOKEN_SIDECAR_DIR;
+var import_node_fs7, import_node_path8, GRAMATR_DIR2, SESSION_FILE, SESSION_TOKEN_EXPIRY_SKEW_MS, SESSION_PROACTIVE_RENEW_AT_FRACTION, RENEW_TIMEOUT_MS, SESSION_TOKEN_SIDECAR_DIR;
 var init_session_rest_token = __esm({
   "dist/hooks/lib/session-rest-token.js"() {
     "use strict";
     import_node_fs7 = require("node:fs");
-    import_node_path7 = require("node:path");
+    import_node_path8 = require("node:path");
     init_dpop_key();
     GRAMATR_DIR2 = ".gramatr";
     SESSION_FILE = ".session";
     SESSION_TOKEN_EXPIRY_SKEW_MS = 30 * 1e3;
-    SESSION_TOKEN_PROACTIVE_RENEW_FRACTION = 0.8;
+    SESSION_PROACTIVE_RENEW_AT_FRACTION = 0.5;
     RENEW_TIMEOUT_MS = 3e3;
     SESSION_TOKEN_SIDECAR_DIR = "sessions";
   }
@@ -3614,7 +3635,7 @@ __export(statusline_exports, {
 });
 module.exports = __toCommonJS(statusline_exports);
 var import_node_fs10 = require("node:fs");
-var import_node_path10 = require("node:path");
+var import_node_path11 = require("node:path");
 init_project_state();
 
 // dist/hooks/lib/session-root-registry.js
@@ -3833,7 +3854,7 @@ function collectGitState(cwd) {
 }
 
 // dist/hooks/lib/context-usage.js
-var import_node_path8 = require("node:path");
+var import_node_path9 = require("node:path");
 var MODEL_CONTEXT_LIMITS = [
   // Haiku is 200k on every generation — checked first so a hypothetical
   // future "haiku-5" can't fall through to a 1M entry below.
@@ -3891,7 +3912,7 @@ function ctxTokensPath(projectDir, sessionId) {
   const name = ctxTokensFileName(sessionId);
   if (!name)
     return null;
-  return (0, import_node_path8.join)(projectDir, ".gramatr", name);
+  return (0, import_node_path9.join)(projectDir, ".gramatr", name);
 }
 function formatContextUsageSegment(ctxFile, limit) {
   const used = ctxFile?.ctx_tokens_used;
@@ -4055,7 +4076,7 @@ function getProcessPin(options = {}) {
 
 // dist/user-config.js
 var import_node_fs9 = require("node:fs");
-var import_node_path9 = require("node:path");
+var import_node_path10 = require("node:path");
 init_config_runtime();
 
 // dist/hooks/generated/schema-constants.js
@@ -4072,7 +4093,7 @@ var WORK_STATUS_SET = new Set(WORK_STATUSES);
 // dist/user-config.js
 var DEFAULT_STATUSLINE_SIZE = "medium";
 function configPath() {
-  return (0, import_node_path9.join)(getHomeDir(), ".gramatr.json");
+  return (0, import_node_path10.join)(getHomeDir(), ".gramatr.json");
 }
 function readGramatrJson() {
   try {
@@ -4138,7 +4159,7 @@ function getSessionId() {
   const fromState = state?.active_session?.session_id;
   if (typeof fromState === "string" && fromState)
     return fromState;
-  const sessionFile = (0, import_node_path10.join)(PROJECT_DIR, ".gramatr", "session.json");
+  const sessionFile = (0, import_node_path11.join)(PROJECT_DIR, ".gramatr", "session.json");
   if (!(0, import_node_fs10.existsSync)(sessionFile))
     return null;
   try {
@@ -4158,7 +4179,7 @@ function getSessionModel() {
   const fromState = state?.active_session?.model;
   if (typeof fromState === "string" && fromState)
     return fromState;
-  const sessionFile = (0, import_node_path10.join)(PROJECT_DIR, ".gramatr", "session.json");
+  const sessionFile = (0, import_node_path11.join)(PROJECT_DIR, ".gramatr", "session.json");
   if (!(0, import_node_fs10.existsSync)(sessionFile))
     return "";
   try {
