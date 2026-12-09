@@ -11,7 +11,7 @@ project. Pick mode, resolve `project_id`, then call the matching MCP tool.
 
 ## Mode selection
 
-- If the user passed a sub-argument, honor it verbatim: `save` → SAVE,
+- If the user passed a sub-argument, use it exactly: `save` → SAVE,
   `load` → LOAD, `show` → SHOW. No auto-detect.
 - Otherwise, auto-detect from this conversation:
   - **SAVE mode** if there has been substantial work this session —
@@ -81,20 +81,20 @@ After resolving, ALSO read `gramatr_project_id` from this turn's
 ## SAVE mode
 
 Compose all 5 sections below from this conversation. Be specific — the
-next session reads this verbatim.
+the next session reads these sections as written.
 
 - **`where_we_are`** — current branch, latest commit, server/test status,
   what just happened in this session. **First-sentence contract:** the FIRST
   SENTENCE of this section becomes the user-visible checkpoint summary on the
-  statusline (first sentence only, ≤80 chars, derived verbatim). Lead with the
+  statusline (first sentence only, ≤80 chars, taken as written). Lead with the
   single most important current fact (e.g. "v0.24.2 released; #3555 coverage
-  fix is the open thread") — NEVER a timestamp, vibe, or label like
+  fix is the open thread") — not a timestamp, vibe, or label like
   "~07:31Z, deep multi-hour session".
 - **`what_shipped`** — numbered list of commits, PRs, deploys, tags that
   landed this session. Include PR/issue numbers.
 - **`whats_next`** — priority-ordered list of next actions with issue
   numbers. Top item is what the next session picks up first.
-- **`key_context`** — non-obvious facts the next agent MUST know that
+- **`key_context`** — non-obvious facts the next agent needs that
   are not in code or git history (decisions made in conversation,
   constraints, blocked dependencies).
 - **`dont_forget`** — recurring rules, gotchas, or hazards the agent
@@ -135,7 +135,7 @@ The response `status` branches three ways (same handling as `/gramatr:restore`
   would, with that one extra line of context.
 
 If a handoff was returned, render it as markdown with these headings,
-preserving the saved prose verbatim:
+keeping the saved prose unchanged:
 
 ```
 ## Where we are

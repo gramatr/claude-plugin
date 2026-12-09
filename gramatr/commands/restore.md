@@ -68,7 +68,7 @@ prerequisite this command enforces.
 
    `restore`'s `status` field branches three ways here (#6926, plus the
    auto-adopt-window follow-up to #6926). The pairing-only branches below
-   (`auto_recovered`, `recovery_available`) require the mandatory-pair
+   (`auto_recovered`, `recovery_available`) require the paired
    lookup to have run at all — since step 2 above tells you to never pass
    `client_session_id` on this command, you'll see these rarely, mostly
    `status: "found"` with no `auto_recovered` (plain project-latest) or
@@ -76,7 +76,7 @@ prerequisite this command enforces.
    pairing from something other than this call's own arguments, so still
    handle them:
 
-   - `status: "found"` with `auto_recovered: true` — the mandatory-pair
+   - `status: "found"` with `auto_recovered: true` — the paired
      lookup missed for *this* client session, but a single prior session for
      the project sealed moments ago (within the server's auto-adopt window)
      and was re-served automatically. This is **not** a confirmation case —
@@ -103,7 +103,7 @@ prerequisite this command enforces.
    out stale. Never repeat a saved claim as current fact without that check.
 
 4. **Render the handoff first, exactly as `/gramatr:handoff show` does** —
-   same five headings, saved prose verbatim, before any of your own
+   same five headings, saved prose unchanged, before any of your own
    commentary:
 
    ```

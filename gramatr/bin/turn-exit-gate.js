@@ -842,13 +842,13 @@ var BLOCKABLE_GATES = [
   {
     id: CLASSIFICATION_FEEDBACK_GATE_ID,
     tool: "classification_feedback",
-    remediation: "Call mcp__plugin_gramatr_gramatr__classification_feedback with the original prompt verbatim (was_correct + original_prompt at minimum), then finish.",
+    remediation: "No turn feedback was recorded for this turn. One call to mcp__plugin_gramatr_gramatr__classification_feedback is enough: was_correct, the turn_id shown in the gr\u0101matr block (when present), and any corrections. gr\u0101matr already stores the request.",
     appliesTo: (effort) => effort !== null && HARD_GATE_EFFORT_LEVELS.has(effort)
   },
   {
     id: "save_reflection",
     tool: "save_reflection",
-    remediation: "Call mcp__plugin_gramatr_gramatr__save_reflection with the Q1/Q2/Q3 LEARN-phase reflection, then finish.",
+    remediation: "No end-of-task summary was saved for this turn. mcp__plugin_gramatr_gramatr__save_reflection takes a short factual summary: what was done, what worked or failed, and what is left.",
     appliesTo: (effort) => effort !== null && HARD_GATE_EFFORT_LEVELS.has(effort)
   }
 ];
@@ -856,7 +856,7 @@ var ISC_CLOSURE_GATE_ID = "isc_task_closure";
 function iscClosureRemediation(subjects) {
   const preview = subjects.slice(0, 3).map((s) => `"${s}"`).join(", ");
   const more = subjects.length > 3 ? ` (+${subjects.length - 3} more)` : "";
-  return `You created ${subjects.length} ISC task(s) this turn \u2014 e.g. ${preview}${more} \u2014 but closed none of them. Call TaskUpdate with status "completed" for each ISC task whose work has demonstrably landed (every linked Quality Gate criterion adjudicated), then finish. Leaving created ISC tasks open is rubber-stamping by omission \u2014 creation is enforced, so is completion.`;
+  return `${subjects.length} ISC task(s) were created this turn \u2014 e.g. ${preview}${more} \u2014 and none has been closed. TaskUpdate with status "completed" closes a task once its work has landed and each linked Quality Gate criterion has been adjudicated.`;
 }
 function evaluateIscClosureGate(lifecycle) {
   if (!lifecycle || lifecycle.createdIscSubjects.length === 0)
@@ -901,6 +901,14 @@ function evaluateRequiredActionsGate(opts) {
     remediation: requiredActionsRemediation(missed)
   };
 }
+var BLOCKABLE_GATE_REMEDIATIONS = [
+  ...BLOCKABLE_GATES.map((g) => g.remediation),
+  iscClosureRemediation(["example task"]),
+  requiredActionsRemediation([
+    { identifier: "gramatr://enrichment/example/quality-gates", kind: "resource", phase: "plan" },
+    { identifier: "example_tool", kind: "tool", phase: null }
+  ])
+];
 function isVerifierEnabled(env = process.env) {
   const v = env.GRAMATR_TURN_EXIT_VERIFIER;
   return v !== "0" && v !== "false" && v !== "no" && v !== "off";
@@ -1020,14 +1028,13 @@ function verifyTurnGates(opts) {
       block_count: newCount,
       updated_at: (/* @__PURE__ */ new Date()).toISOString()
     });
-    const lines = unmet.map((g) => `  \u2022 HARD gate unmet: ${g.id} not satisfied this turn.
-    \u2192 ${g.remediation}`);
-    const header = opts.effortUnknownDueToError ? `gr\u0101matr turn-exit verifier \u2014 effort unverifiable, both gate(s) assumed precautionary (block ${newCount}/${MAX_BLOCKS_PER_TURN}):
-` : `gr\u0101matr turn-exit verifier \u2014 ${unmet.length} HARD gate(s) unmet (block ${newCount}/${MAX_BLOCKS_PER_TURN}). You may not finish yet:
+    const lines = unmet.map((g) => `  \u2022 ${g.id}: ${g.remediation}`);
+    const header = opts.effortUnknownDueToError ? `gr\u0101matr end-of-turn check \u2014 the turn's effort could not be verified, so the standard checks apply (check ${newCount} of ${MAX_BLOCKS_PER_TURN}):
+` : `gr\u0101matr end-of-turn check \u2014 ${unmet.length} item(s) not recorded for this turn (check ${newCount} of ${MAX_BLOCKS_PER_TURN}):
 `;
     const stderr = header + lines.join("\n") + `
 
-Complete the action(s) above, then stop.`;
+Once these are recorded the turn can finish.`;
     return {
       block: true,
       stderr,

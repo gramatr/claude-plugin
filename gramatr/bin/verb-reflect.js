@@ -3463,7 +3463,7 @@ async function runVerbReflect(argv = process.argv.slice(2)) {
     lines.push("Session token: ABSENT \u2014 cannot envelope-stamp yet.");
     lines.push("Send any prompt first so gr\u0101matr mints a session token, then retry.");
   }
-  lines.push("", "How to ship (hybrid):", "1. Author the reflection now \u2014 three answers:", "   Q1 (self): what I would do differently next time;", "   Q2 (algorithm): what a smarter classifier/router would do;", "   Q3 (AI): what a fundamentally smarter AI would do.", "2. There is NO REST endpoint for reflections today. So ship via the PUBLIC", "   `save_reflection` MCP tool: call it with the three answers above.", "3. Identity (user / project / session) is taken from the session envelope \u2014", "   do NOT pass a user_id/project_id.");
+  lines.push("", "How to ship (hybrid):", "1. Write a short factual summary with three answers:", "   Q1: what changed in this task and what was verified;", "   Q2: what the classifier or router got wrong about this request, if anything;", "   Q3: follow-up work worth tracking.", "2. There is no REST endpoint for reflections today, so the summary is saved with", "   the public `save_reflection` MCP tool, using the three answers above.", "3. Identity (user / project / session) is taken from the session envelope, so", "   user_id and project_id are not passed.");
   emit(lines.join("\n"));
 }
 if (process.argv[1] && /verb-reflect(\.js|\.ts)?$/.test(process.argv[1])) {

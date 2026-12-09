@@ -3456,7 +3456,7 @@ async function runVerbFeedback(argv = process.argv.slice(2)) {
   const token = await resolveVerbToken(projectDir);
   const lines = ["gr\u0101matr feedback \u2014 envelope brief", "\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500"];
   if (correction) {
-    lines.push(`Correction (verbatim): ${correction}`);
+    lines.push(`Correction: ${correction}`);
   } else {
     lines.push("Correction: (none supplied \u2014 ask the user what was wrong before shipping)");
   }
@@ -3467,7 +3467,7 @@ async function runVerbFeedback(argv = process.argv.slice(2)) {
     lines.push("Session token: ABSENT \u2014 cannot envelope-stamp yet.");
     lines.push("Send any prompt first so gr\u0101matr mints a session token, then retry.");
   }
-  lines.push("", "How to ship (hybrid):", "1. Map the correction onto the classifier heads \u2014 set only the fields the user", "   actually corrected: corrected_effort_level, corrected_intent_type,", "   corrected_matched_skills, plus feedback_reason_codes and quality_notes.", "2. There is NO REST endpoint for explicit corrections today (only the", "   fire-and-forget auto path, which cannot carry corrected fields). So ship via", "   the PUBLIC `classification_feedback` MCP tool: call it with was_correct:false,", "   the original_prompt verbatim, and the corrected fields above.", "3. Identity (user / project / session) is taken from the session envelope \u2014", "   do NOT pass a user_id/project_id; only the original_prompt + corrections.");
+  lines.push("", "How to ship (hybrid):", "1. Map the correction onto the classifier heads \u2014 set only the fields the user", "   actually corrected: corrected_effort_level, corrected_intent_type,", "   corrected_matched_skills, plus feedback_reason_codes and quality_notes.", "2. There is no REST endpoint for explicit corrections today (only the", "   fire-and-forget auto path, which cannot carry corrected fields). The", "   correction is saved with the public `classification_feedback` MCP tool:", "   was_correct:false, the turn_id shown in the gr\u0101matr block, and the corrected", "   fields above. gr\u0101matr already stores the request.", "3. Identity (user / project / session) is taken from the session envelope, so", "   user_id and project_id are not passed.");
   emit(lines.join("\n"));
 }
 if (process.argv[1] && /verb-feedback(\.js|\.ts)?$/.test(process.argv[1])) {

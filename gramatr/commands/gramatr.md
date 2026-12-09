@@ -48,7 +48,7 @@ Match the verb and follow its branch literally. Do not improvise.
 
 ### `help` (or empty)
 
-Print this verb table verbatim, then stop:
+Print this verb table as written, then stop:
 
 ```
 /gramatr:gramatr help                    → this table
@@ -73,7 +73,7 @@ verb — see "unknown verb" below.
 
 A read-only composite of where this session stands: identity, project pin,
 resolution drift, plugin-vs-server version, and session/statusline health.
-It MAY call `gramatr_whoami` and read files under `.gramatr/`, but MUST NOT
+It can call `gramatr_whoami` and read files under `.gramatr/`; it does not
 write or mutate anything.
 
 Gather, in order:
@@ -238,12 +238,12 @@ data.)
 #### PROJECT FIX (`/gramatr:gramatr project fix [target]`)
 
 Wraps the `rehome_project` tool to reunite drifted / dir-hash / slug-variant
-projects into a single canonical project. NEVER auto-applies — always plans
+projects into a single canonical project. It never auto-applies: it plans
 with `dry_run:true` first and waits for the user to confirm.
 
 1. **Resolve the canonical target.**
    - If the user passed a target after `fix` (a slug like `owner/repo`, a git
-     remote URL, or a UUID), use it verbatim.
+     remote URL, or a UUID), use it as given.
    - Otherwise resolve the current repo's canonical: prefer the committed
      `.gramatr/project.json` `slug`/`project_id`; fall back to
      `git remote get-url origin`. The `rehome_project` tool accepts a slug,
@@ -253,7 +253,7 @@ with `dry_run:true` first and waits for the user to confirm.
    project ids, pass them as `source_project_ids`. If they did not, omit the
    field and let the tool's dry-run report which sources it would merge.
 
-3. **Plan first (mandatory).** Call `rehome_project` with `dry_run:true`:
+3. **Plan first.** Call `rehome_project` with `dry_run:true`:
 
    ```json
    {
@@ -272,8 +272,8 @@ with `dry_run:true` first and waits for the user to confirm.
    auto-apply, never widen the source set beyond what the user saw in the plan.
 
 Guardrails are enforced server-side (owned-by-caller only; never the default
-project; never a dir-hash/scratch as the target; source ≠ target) — surface
-any rejection verbatim rather than retrying around it.
+project; never a dir-hash/scratch as the target; source ≠ target) — report
+any rejection as returned rather than retrying around it.
 
 #### PROJECT PIN (default)
 
@@ -437,7 +437,7 @@ Run:
 node "${CLAUDE_PLUGIN_ROOT}/bin/setup.js" cursor
 ```
 
-Report the command's own stdout/stderr line verbatim — it already states
+Report the command's own stdout/stderr line as printed — it already states
 whether `~/.cursor/hooks.json` was updated or was already current. Do not
 restart anything; Cursor picks up `hooks.json` changes on save per Cursor's
 own hook-reload behavior.
