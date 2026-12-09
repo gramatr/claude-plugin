@@ -3804,17 +3804,19 @@ function gitChildEnv() {
   }
   return env;
 }
-function runGit(args, cwd) {
+function runGit(args, cwd, timeoutMs) {
   try {
-    return (0, import_node_child_process4.execFileSync)("git", args, {
+    const value = (0, import_node_child_process4.execFileSync)("git", args, {
       cwd,
       env: gitChildEnv(),
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
-      timeout: GIT_TIMEOUT_MS
+      timeout: timeoutMs
     }).trim();
-  } catch {
-    return null;
+    return { value, timedOut: false };
+  } catch (err) {
+    const code = err?.code;
+    return { value: null, timedOut: code === "ETIMEDOUT" };
   }
 }
 function parsePorcelainV2(output) {
@@ -3838,19 +3840,29 @@ function parsePorcelainV2(output) {
   }
   return out;
 }
-function collectGitState(cwd) {
+function collectGitStateWithDiagnostics(cwd, options = {}) {
+  const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS;
   const state = { ...EMPTY_GIT_STATE };
-  const porcelain = runGit(["status", "--porcelain=v2", "--branch"], cwd);
-  if (porcelain !== null) {
-    Object.assign(state, parsePorcelainV2(porcelain));
-  }
-  const stash = runGit(["rev-list", "--walk-reflogs", "--count", "refs/stash"], cwd);
-  if (stash !== null && /^\d+$/.test(stash))
-    state.stash = Number(stash);
-  const age = runGit(["log", "-1", "--format=%cr"], cwd);
-  if (age !== null)
-    state.last_commit_age = age;
-  return state;
+  const timedOut = [];
+  const porcelain = runGit(["status", "--porcelain=v2", "--branch"], cwd, timeoutMs);
+  if (porcelain.value !== null)
+    Object.assign(state, parsePorcelainV2(porcelain.value));
+  else if (porcelain.timedOut)
+    timedOut.push("status");
+  const stash = runGit(["rev-list", "--walk-reflogs", "--count", "refs/stash"], cwd, timeoutMs);
+  if (stash.value !== null && /^\d+$/.test(stash.value))
+    state.stash = Number(stash.value);
+  else if (stash.timedOut)
+    timedOut.push("stash");
+  const age = runGit(["log", "-1", "--format=%cr"], cwd, timeoutMs);
+  if (age.value !== null)
+    state.last_commit_age = age.value;
+  else if (age.timedOut)
+    timedOut.push("log");
+  return { state, timedOut };
+}
+function collectGitState(cwd, options = {}) {
+  return collectGitStateWithDiagnostics(cwd, options).state;
 }
 
 // dist/hooks/lib/context-usage.js
