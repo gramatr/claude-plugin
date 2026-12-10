@@ -3967,6 +3967,151 @@ function captureMovement(projectDir, run = defaultGitRunner) {
   }
 }
 
+// dist/hooks/lib/secret-patterns.js
+function secretPatternDefs() {
+  return [
+    // ── High confidence — these are exactly the server's redaction set
+    // (packages/core/src/response-capture.ts); a parity test keeps them identical (#7939). ──
+    {
+      name: "jwt",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{1,8192}\.eyJ[A-Za-z0-9_-]{1,8192}\.[A-Za-z0-9_-]{1,8192}/g
+    },
+    {
+      name: "pem_private_key",
+      confidence: "high",
+      build: () => /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+\/=\s]{0,32768}?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g
+    },
+    {
+      name: "pem_private_key_unterminated",
+      confidence: "high",
+      build: () => /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----\s{0,8}[A-Za-z0-9+\/=]{64}[A-Za-z0-9+\/=\s]{0,32768}/g
+    },
+    {
+      name: "anthropic_key",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9])sk-ant-[A-Za-z0-9_-]{20,}/gi
+    },
+    {
+      name: "openai_key",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9])sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/gi
+    },
+    {
+      name: "gramatr_key",
+      confidence: "high",
+      build: () => /(?:aios|gmtr|gramatr)_sk_[A-Za-z0-9_-]{20,}/gi
+    },
+    {
+      name: "google_api_key",
+      confidence: "high",
+      build: () => /AIza[A-Za-z0-9_-]{35}/gi
+    },
+    {
+      name: "bearer_token",
+      confidence: "high",
+      build: () => /bearer\s{1,8}[A-Za-z0-9._~+\/=-]{20,}/gi
+    },
+    {
+      name: "basic_auth",
+      confidence: "high",
+      build: () => /authorization:\s{0,8}basic\s{1,8}[A-Za-z0-9+\/=]{8,512}/gi
+    },
+    {
+      name: "api_key_assignment",
+      confidence: "high",
+      build: () => /api[_-]?key[=:]\s{0,8}['\"]?[A-Za-z0-9_-]{20,}['\"]/gi
+    },
+    {
+      name: "secret_assignment",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9_])[A-Za-z0-9_]{0,40}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,40}[\"']?\s{0,8}[=:]\s{0,8}[\"']?(?=[^\s\"',;]{0,255}\d)[^\s\"',;]{12,256}/gi
+    },
+    {
+      name: "credentialed_connection_string",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^:\/\s]{0,128}:[^\s]{1,256}@[a-zA-Z0-9][a-zA-Z0-9._-]*(?::[0-9]+)?(?:\/[^\s]*)?/g
+    },
+    {
+      name: "aws_access_key_id",
+      confidence: "high",
+      build: () => /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g
+    },
+    {
+      name: "github_token",
+      confidence: "high",
+      build: () => /gh[pousr]_[A-Za-z0-9]{36,}\b|\bgithub_pat_[A-Za-z0-9_]{22,}\b/g
+    },
+    {
+      name: "slack_token",
+      confidence: "high",
+      build: () => /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g
+    },
+    {
+      name: "stripe_key",
+      confidence: "high",
+      build: () => /\b[rs]k_(?:live|test)_[A-Za-z0-9]{24,}\b/g
+    },
+    {
+      name: "npm_token",
+      confidence: "high",
+      build: () => /\bnpm_[A-Za-z0-9]{36}\b/g
+    },
+    {
+      name: "gitlab_token",
+      confidence: "high",
+      build: () => /glpat-[A-Za-z0-9_-]{20,}/g
+    },
+    {
+      name: "huggingface_token",
+      confidence: "high",
+      build: () => /hf_[A-Za-z0-9]{30,}/g
+    },
+    {
+      name: "google_oauth_token",
+      confidence: "high",
+      build: () => /ya29\.[A-Za-z0-9_-]{20,}/g
+    },
+    {
+      name: "email_address",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}(?![A-Za-z0-9-])/g
+    },
+    // ── Medium confidence — flag only, never auto-redact (false-positive prone) ──
+    {
+      name: "generic_secret_assignment",
+      confidence: "medium",
+      build: () => /(?:password|passwd|pwd|secret|token)[=:]\s*['"]?[^\s'"]{8,}['"]?/gi
+    },
+    {
+      name: "bare_high_entropy",
+      confidence: "medium",
+      // 32-64 char hex, or a >=40 char base64-ish run. Linear-time, no backtracking.
+      build: () => /\b[A-Fa-f0-9]{32,64}\b|\b[A-Za-z0-9+/]{40,}={0,2}(?![A-Za-z0-9+/=])/g
+    }
+  ];
+}
+var REDACT_INPUT_MAX_CHARS = 296 * 1024;
+function redactSecrets(text) {
+  const hits = {};
+  let total = 0;
+  let out = text.length > REDACT_INPUT_MAX_CHARS ? text.slice(0, REDACT_INPUT_MAX_CHARS) : text;
+  for (const def of secretPatternDefs()) {
+    if (def.confidence !== "high")
+      continue;
+    let count = 0;
+    out = out.replace(def.build(), () => {
+      count += 1;
+      return `[REDACTED:${def.name}]`;
+    });
+    if (count > 0) {
+      hits[def.name] = count;
+      total += count;
+    }
+  }
+  return { text: out, hits, total };
+}
+
 // dist/hooks/lib/turn-capture.js
 function captureBothSidesTurn(projectDir, input, parse = parseTranscript, capture = captureMovement) {
   if (!input.transcript_path)
@@ -3977,7 +4122,7 @@ function captureBothSidesTurn(projectDir, input, parse = parseTranscript, captur
   const prompt = parsed.lastUserPrompt ?? "";
   if (!prompt)
     return null;
-  const response = parsed.lastAssistantText ?? "";
+  const response = redactSecrets(parsed.lastAssistantText ?? "").text;
   const movement = capture(projectDir);
   const turn = {
     timestamp: (/* @__PURE__ */ new Date()).toISOString(),

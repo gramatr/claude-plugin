@@ -182,14 +182,6 @@
             "type": "command",
             "command": "node",
             "args": [
-              "${CLAUDE_PLUGIN_ROOT}/bin/classification-feedback.js"
-            ],
-            "timeout": 8
-          },
-          {
-            "type": "command",
-            "command": "node",
-            "args": [
               "${CLAUDE_PLUGIN_ROOT}/bin/compliance-telemetry.js"
             ],
             "timeout": 5

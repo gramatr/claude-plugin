@@ -652,11 +652,12 @@ async function fetchRemoteClassificationSnapshot(clientSessionId) {
     if (typeof text !== "string" || !text)
       return null;
     const parsed = JSON.parse(text);
-    const effort = typeof parsed.effort === "string" ? parsed.effort : null;
+    const effort = typeof parsed.classified_effort === "string" ? parsed.classified_effort : typeof parsed.effort === "string" ? parsed.effort : null;
+    const stopGateMode = typeof parsed.stop_gate_mode === "string" ? parsed.stop_gate_mode : null;
     const intent = typeof parsed.intent === "string" ? parsed.intent : null;
     const confidence = typeof parsed.confidence === "number" ? parsed.confidence : null;
     const createdAt = typeof parsed.created_at === "number" ? parsed.created_at : null;
-    return { effort, intent, confidence, created_at: createdAt, fetchError: false, authError: false };
+    return { effort, intent, confidence, created_at: createdAt, fetchError: false, authError: false, stopGateMode };
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     const authError = message.includes("HTTP 401");
@@ -665,8 +666,60 @@ async function fetchRemoteClassificationSnapshot(clientSessionId) {
 }
 
 // dist/hooks/lib/turn-exit-verifier.js
-var import_node_fs4 = require("node:fs");
+var import_node_fs5 = require("node:fs");
+var import_node_path5 = require("node:path");
+
+// dist/hooks/lib/stop-gate-mode.js
+var import_node_fs3 = require("node:fs");
 var import_node_path4 = require("node:path");
+var MAX_OBSERVATIONS = 200;
+function parseMode(v) {
+  if (typeof v !== "string")
+    return null;
+  const t = v.trim().toLowerCase();
+  return t === "observe" || t === "enforce" ? t : null;
+}
+function resolveStopGateMode(serverMode, env = process.env) {
+  return parseMode(env.GRAMATR_STOP_GATE_MODE) ?? parseMode(serverMode) ?? "observe";
+}
+var STOP_GATE_CALM_NOTE = "gr\u0101matr: no turn feedback or work summary was saved for this turn. Nothing is needed; /gramatr:feedback and /gramatr:reflect add them any time.";
+function debugDir() {
+  return (0, import_node_path4.join)(getHomeDir() || "/tmp", ".gramatr", "debug");
+}
+function recordStopGateObservation(obs) {
+  try {
+    const dir = debugDir();
+    if (!(0, import_node_fs3.existsSync)(dir))
+      (0, import_node_fs3.mkdirSync)(dir, { recursive: true });
+    const path = (0, import_node_path4.join)(dir, "stop-gate-observations.jsonl");
+    let lines = [];
+    if ((0, import_node_fs3.existsSync)(path)) {
+      lines = (0, import_node_fs3.readFileSync)(path, "utf8").split("\n").filter((l) => l.trim().length > 0);
+    }
+    lines.push(JSON.stringify({ ts: (/* @__PURE__ */ new Date()).toISOString(), ...obs }));
+    if (lines.length > MAX_OBSERVATIONS)
+      lines = lines.slice(lines.length - MAX_OBSERVATIONS);
+    (0, import_node_fs3.writeFileSync)(path, lines.join("\n") + "\n", "utf8");
+  } catch {
+  }
+}
+function noteMarkerPath(stateKey) {
+  return (0, import_node_path4.join)(getGramatrStateDir(), "turn-exit-gates", `${stateKey.replace(/[^A-Za-z0-9_-]/g, "_")}.note`);
+}
+function claimCalmNote(stateKey) {
+  try {
+    const path = noteMarkerPath(stateKey);
+    if ((0, import_node_fs3.existsSync)(path))
+      return false;
+    const dir = (0, import_node_path4.join)(getGramatrStateDir(), "turn-exit-gates");
+    if (!(0, import_node_fs3.existsSync)(dir))
+      (0, import_node_fs3.mkdirSync)(dir, { recursive: true });
+    (0, import_node_fs3.writeFileSync)(path, (/* @__PURE__ */ new Date()).toISOString(), "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // dist/hooks/lib/required-actions.js
 function readRequiredActions(payload) {
@@ -692,7 +745,7 @@ function requiredActionIdentifier(action) {
 }
 
 // dist/hooks/lib/transcript-parser.js
-var import_node_fs3 = require("node:fs");
+var import_node_fs4 = require("node:fs");
 function isGenuineUserTurnBoundary(entry) {
   if (entry.type !== "user" && entry.type !== "human")
     return false;
@@ -705,7 +758,7 @@ function isGenuineUserTurnBoundary(entry) {
 }
 function getLastTurnOrigin(transcriptPath) {
   try {
-    const content = (0, import_node_fs3.readFileSync)(transcriptPath, "utf8");
+    const content = (0, import_node_fs4.readFileSync)(transcriptPath, "utf8");
     const lines = content.trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -726,7 +779,7 @@ function getLastTurnOrigin(transcriptPath) {
 function extractLastTurnToolCalls(transcriptPath) {
   const out = /* @__PURE__ */ new Set();
   try {
-    const content = (0, import_node_fs3.readFileSync)(transcriptPath, "utf8");
+    const content = (0, import_node_fs4.readFileSync)(transcriptPath, "utf8");
     const lines = content.trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -756,7 +809,7 @@ function extractLastTurnToolCalls(transcriptPath) {
 function extractLastTurnReadResourceUris(transcriptPath) {
   const out = /* @__PURE__ */ new Set();
   try {
-    const content = (0, import_node_fs3.readFileSync)(transcriptPath, "utf8");
+    const content = (0, import_node_fs4.readFileSync)(transcriptPath, "utf8");
     const lines = content.trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -789,7 +842,7 @@ function extractIscTaskLifecycle(transcriptPath) {
   const createdIscSubjects = [];
   let closedAny = false;
   try {
-    const content = (0, import_node_fs3.readFileSync)(transcriptPath, "utf8");
+    const content = (0, import_node_fs4.readFileSync)(transcriptPath, "utf8");
     const lines = content.trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -904,6 +957,7 @@ function evaluateRequiredActionsGate(opts) {
 var BLOCKABLE_GATE_REMEDIATIONS = [
   ...BLOCKABLE_GATES.map((g) => g.remediation),
   iscClosureRemediation(["example task"]),
+  STOP_GATE_CALM_NOTE,
   requiredActionsRemediation([
     { identifier: "gramatr://enrichment/example/quality-gates", kind: "resource", phase: "plan" },
     { identifier: "example_tool", kind: "tool", phase: null }
@@ -932,18 +986,18 @@ function normaliseCalledTools(called) {
   return out;
 }
 function capStashDir() {
-  return (0, import_node_path4.join)(getGramatrStateDir(), "turn-exit-gates");
+  return (0, import_node_path5.join)(getGramatrStateDir(), "turn-exit-gates");
 }
 function capStashPath(sessionId) {
   const safe = sessionId.replace(/[^A-Za-z0-9_-]/g, "_");
-  return (0, import_node_path4.join)(capStashDir(), `${safe}.json`);
+  return (0, import_node_path5.join)(capStashDir(), `${safe}.json`);
 }
 function readCapStash(sessionId) {
   try {
     const path = capStashPath(sessionId);
-    if (!(0, import_node_fs4.existsSync)(path))
+    if (!(0, import_node_fs5.existsSync)(path))
       return null;
-    const parsed = JSON.parse((0, import_node_fs4.readFileSync)(path, "utf8"));
+    const parsed = JSON.parse((0, import_node_fs5.readFileSync)(path, "utf8"));
     if (typeof parsed?.block_count !== "number")
       return null;
     return parsed;
@@ -954,15 +1008,15 @@ function readCapStash(sessionId) {
 function writeCapStash(stash) {
   try {
     const dir = capStashDir();
-    if (!(0, import_node_fs4.existsSync)(dir))
-      (0, import_node_fs4.mkdirSync)(dir, { recursive: true });
-    (0, import_node_fs4.writeFileSync)(capStashPath(stash.session_id), JSON.stringify(stash, null, 2));
+    if (!(0, import_node_fs5.existsSync)(dir))
+      (0, import_node_fs5.mkdirSync)(dir, { recursive: true });
+    (0, import_node_fs5.writeFileSync)(capStashPath(stash.session_id), JSON.stringify(stash, null, 2));
   } catch {
   }
 }
 function deriveTurnKey(transcriptPath) {
   try {
-    const content = (0, import_node_fs4.readFileSync)(transcriptPath, "utf8");
+    const content = (0, import_node_fs5.readFileSync)(transcriptPath, "utf8");
     const lines = content.trim().split("\n");
     for (let i = lines.length - 1; i >= 0; i--) {
       const line = lines[i];
@@ -992,6 +1046,7 @@ function verifyTurnGates(opts) {
   });
   try {
     const called = normaliseCalledTools(opts.calledTools);
+    const capturedGates = BLOCKABLE_GATES.filter((g) => called.has(g.tool)).map((g) => g.id);
     const gateFilter = opts.gateIds ? new Set(opts.gateIds) : null;
     const unmet = BLOCKABLE_GATES.filter((gate) => (!gateFilter || gateFilter.has(gate.id)) && (opts.effortUnknownDueToError === true || gate.appliesTo(opts.effort)) && !called.has(gate.tool)).map((g) => ({ id: g.id, remediation: g.remediation }));
     if (!gateFilter || gateFilter.has(ISC_CLOSURE_GATE_ID)) {
@@ -1009,7 +1064,10 @@ function verifyTurnGates(opts) {
         unmet.push(raUnmet);
     }
     if (unmet.length === 0) {
-      return allow();
+      return allow({ capturedGates });
+    }
+    if (opts.observeOnly === true) {
+      return allow({ unmetGates: unmet.map((g) => g.id), capturedGates });
     }
     const prior = readCapStash(opts.sessionId);
     const sameTurn = prior !== null && prior.turn_key === opts.turnKey;
@@ -1018,7 +1076,8 @@ function verifyTurnGates(opts) {
       return allow({
         unmetGates: unmet.map((g) => g.id),
         capReached: true,
-        blockCount: priorCount
+        blockCount: priorCount,
+        capturedGates
       });
     }
     const newCount = priorCount + 1;
@@ -1040,7 +1099,8 @@ Once these are recorded the turn can finish.`;
       stderr,
       unmetGates: unmet.map((g) => g.id),
       capReached: false,
-      blockCount: newCount
+      blockCount: newCount,
+      capturedGates
     };
   } catch {
     return allow();
@@ -1061,7 +1121,8 @@ function runTurnExitVerifier(opts) {
       requiredActions: opts.requiredActions,
       fetchedResourceUris,
       gateIds: opts.gateIds,
-      effortUnknownDueToError: opts.effortUnknownDueToError
+      effortUnknownDueToError: opts.effortUnknownDueToError,
+      observeOnly: opts.observeOnly
     });
   } catch {
     return {
@@ -1103,25 +1164,25 @@ async function readHookStdin() {
 // dist/hooks/lib/process-pin.js
 var import_node_crypto = require("node:crypto");
 var import_node_child_process = require("node:child_process");
-var import_node_fs5 = require("node:fs");
+var import_node_fs6 = require("node:fs");
 var import_node_os = require("node:os");
 var CLIENT_SESSION_ID_PREFIX = "pin2-";
 var CLIENT_SESSION_ID_AGENT_PREFIX = "pin3-";
 var SHELL_NAME_RE = /^(sh|bash|zsh|dash|fish|ksh|csh|tcsh|cmd(\.exe)?|powershell(\.exe)?|pwsh(\.exe)?)$/i;
 function defaultReadProcStat(pid) {
-  return (0, import_node_fs5.readFileSync)(`/proc/${pid}/stat`, "utf8");
+  return (0, import_node_fs6.readFileSync)(`/proc/${pid}/stat`, "utf8");
 }
 function defaultReadProcComm(pid) {
-  return (0, import_node_fs5.readFileSync)(`/proc/${pid}/comm`, "utf8");
+  return (0, import_node_fs6.readFileSync)(`/proc/${pid}/comm`, "utf8");
 }
 function defaultHasProc() {
-  return (0, import_node_fs5.existsSync)("/proc/self/stat");
+  return (0, import_node_fs6.existsSync)("/proc/self/stat");
 }
 function defaultRunPs(args) {
   return (0, import_node_child_process.execFileSync)("ps", args, { encoding: "utf8", timeout: 2e3 });
 }
 function defaultReadMachineId() {
-  return (0, import_node_fs5.readFileSync)("/etc/machine-id", "utf8");
+  return (0, import_node_fs6.readFileSync)("/etc/machine-id", "utf8");
 }
 function defaultGetUser() {
   try {
@@ -1268,6 +1329,29 @@ async function runTurnExitGateHook(input) {
     }
     const classificationSnapshot = await fetchRemoteClassificationSnapshot(stateKey);
     const effort = classificationSnapshot?.effort ?? null;
+    const mode = resolveStopGateMode(classificationSnapshot?.stopGateMode);
+    if (mode === "observe") {
+      const observed = runTurnExitVerifier({
+        effort,
+        transcriptPath,
+        sessionId: stateKey,
+        requiredActions: null,
+        gateIds: ALL_GATE_IDS.filter((id) => id !== REQUIRED_ACTIONS_GATE_ID),
+        observeOnly: true
+      });
+      const typedUnmet = observed.unmetGates.filter((id) => id !== "isc_task_closure");
+      recordStopGateObservation({
+        session_id: stateKey,
+        mode,
+        effort,
+        captured: observed.capturedGates ?? [],
+        unmet: observed.unmetGates
+      });
+      if (typedUnmet.length > 0 && claimCalmNote(stateKey)) {
+        return { block: false, stderr: "", systemMessage: STOP_GATE_CALM_NOTE };
+      }
+      return { block: false, stderr: "" };
+    }
     const turnOrigin = getLastTurnOrigin(transcriptPath);
     const turnHasNoRealPrompt = turnOrigin !== null && turnOrigin !== "human";
     const effortUnknownDueToError = classificationSnapshot?.fetchError === true;
@@ -1333,6 +1417,10 @@ async function runTurnExitGateHook(input) {
 async function main() {
   const input = await readHookStdin();
   const result = await runTurnExitGateHook(input);
+  if (!result.block && result.systemMessage) {
+    process.stdout.write(JSON.stringify({ systemMessage: result.systemMessage }));
+    return;
+  }
   if (result.block) {
     process.stderr.write(result.stderr + "\n");
     process.exit(2);

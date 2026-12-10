@@ -3047,8 +3047,8 @@ function getProcessPin(options = {}) {
 var import_meta = {};
 function resolveProxyVersion() {
   try {
-    if ("0.45.18") {
-      return "0.45.18";
+    if ("0.45.19") {
+      return "0.45.19";
     }
   } catch {
   }

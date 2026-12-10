@@ -568,11 +568,12 @@ async function fetchRemoteClassificationSnapshot(clientSessionId) {
     if (typeof text !== "string" || !text)
       return null;
     const parsed = JSON.parse(text);
-    const effort = typeof parsed.effort === "string" ? parsed.effort : null;
+    const effort = typeof parsed.classified_effort === "string" ? parsed.classified_effort : typeof parsed.effort === "string" ? parsed.effort : null;
+    const stopGateMode = typeof parsed.stop_gate_mode === "string" ? parsed.stop_gate_mode : null;
     const intent = typeof parsed.intent === "string" ? parsed.intent : null;
     const confidence = typeof parsed.confidence === "number" ? parsed.confidence : null;
     const createdAt = typeof parsed.created_at === "number" ? parsed.created_at : null;
-    return { effort, intent, confidence, created_at: createdAt, fetchError: false, authError: false };
+    return { effort, intent, confidence, created_at: createdAt, fetchError: false, authError: false, stopGateMode };
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     const authError = message.includes("HTTP 401");

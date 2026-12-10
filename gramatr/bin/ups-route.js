@@ -4965,8 +4965,9 @@ async function computeUpsRoute(input, fetchImpl = fetch, projectDirOverride) {
         body: reqBody,
         signal: AbortSignal.timeout(ROUTE_TIMEOUT_MS)
       });
-    } catch {
-      record(forToken, "error", null, null);
+    } catch (err) {
+      const name = err?.name;
+      record(forToken, name === "TimeoutError" || name === "AbortError" ? "timeout" : "error", null, null);
       return { kind: "failed" };
     }
     if (!res.ok) {
