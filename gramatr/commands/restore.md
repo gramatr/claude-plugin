@@ -141,7 +141,17 @@ prerequisite this command enforces.
                    adopt automatically — no confirmation needed)
    ```
 
-   Then ask whether to continue with that, or do something else.
+   Then proceed with the top item of `whats_next`, the same as
+   `/gramatr:handoff load`: restoring adopts the session, and the handoff is
+   the instruction. If the handoff marks something as needing the owner, state
+   that decision plainly and carry on with the next item that does not depend
+   on it.
+
+   Irreversible or outward-facing steps (deploy, merge, delete, sending a
+   message, release, force-push, dropping data) still need the owner's approval
+   under the owner's rules, even when one is the top `whats_next` item. In that
+   case, state the approval needed and move to the next independent item; stop
+   only if every remaining item depends on it.
 
 ## Failure modes
 

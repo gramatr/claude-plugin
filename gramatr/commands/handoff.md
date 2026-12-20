@@ -1,5 +1,5 @@
 ---
-description: Session continuity — save a handoff, load one (renders it, then offers to resume), or show one (renders only, never offers to resume).
+description: Session continuity — save a handoff, load one (renders it, then proceeds with the top next item), or show one (renders only, never offers to resume).
 argument-hint: save|load|show
 ---
 
@@ -24,7 +24,7 @@ project. Pick mode, resolve `project_id`, then call the matching MCP tool.
 
 ## Resolve `project_id` (all modes; UUID, never a slug)
 
-The committed `.gramatr/project.json` pin is ALWAYS authoritative. Resolve in
+The committed `.gramatr/project.json` pin is always authoritative. Resolve in
 this order, stopping at the first that yields a UUID — but always note which
 source won, because the mismatch guard below depends on it:
 
@@ -45,7 +45,7 @@ the two behave differently now:
 - **`save`** — the client-side proxy (`plugin-proxy.ts`, #7737) injects this
   window's own identity automatically, right before the call leaves your
   process. Just call `save` below without passing this field at all.
-- **`restore`** — the proxy does NOT inject it (deliberately — see the
+- **`restore`** — the proxy does not inject it (deliberately — see the
   save-only guard's own comment in plugin-proxy.ts, #7737: doing this for
   `restore` too would make every handoff saved before this client version
   unrecoverable). Don't pass `client_session_id` on `restore` either; it
@@ -67,8 +67,8 @@ After resolving, ALSO read `gramatr_project_id` from this turn's
 
 - If there is no committed pin, skip this guard — there is nothing to defend.
 - If the pin and the packet `gramatr_project_id` are equal, proceed silently.
-- If they DIFFER, do NOT silently load, save, or show. Surface this prompt and
-  WAIT for the user's choice — never auto-pick:
+- If they DIFFER, do not silently load, save, or show. Surface this prompt and
+  wait for the user's choice — never auto-pick:
 
   > Handoff is keyed to the committed project `<pin-slug>` (`<pin-id>`), but
   > this session resolved to `<packet-id>`. Load/save against the pin
@@ -125,7 +125,7 @@ The response `status` branches three ways (same handling as `/gramatr:restore`
   `recovery_client_session_id`. On "no," treat it as `no_handoff` below.
 - `status: "no_handoff"` — nothing to recover; use the no-handoff handling
   below. Check `recovery_withheld` first (#7734-followup-2): when `true`,
-  this is NOT the same as nothing ever having existed — a live roster
+  this is not the same as nothing ever having existed — a live roster
   sibling exists and a prior handoff is deliberately not being offered
   while it's active (never auto-adopted either way). Say so in one
   non-blocking line instead of the plain no-handoff message, e.g. "Not
@@ -172,7 +172,22 @@ Do everything SHOW does above — same tool call, same three-way `status`
 handling, same five-heading render, same no-handoff hint. LOAD never skips
 the render; there is no "load without showing."
 
-The one addition: after rendering, ask the user whether to proceed with the
-top item from `whats_next` or pick something else. Do not start work without
-confirmation. (SHOW stops after rendering; LOAD asks this one extra
-question — that is the entire difference between the two modes.)
+The one addition: after rendering, proceed with the top item of `whats_next`.
+A fresh session has nothing else to go on, so the handoff is the instruction;
+there is no confirmation question.
+
+If the handoff itself marks something as needing the owner (for example
+"needs the owner", "owner decision", "awaiting approval", or an item blocked
+on a choice only the user can make), do not guess. State that decision plainly
+in one or two sentences: what is being decided and why it blocks the item.
+Then carry on with the next item in `whats_next` that does not depend on it.
+If every remaining item depends on it, stop after stating the decision.
+
+Irreversible or outward-facing steps (deploy, merge, delete, sending a message,
+release, force-push, dropping data) still need the owner's approval under the
+owner's rules, even when one is the top `whats_next` item. In that case, state
+the approval needed and move to the next independent item; stop only if every
+remaining item depends on it.
+
+(SHOW stops after rendering; LOAD renders and then proceeds. That is
+the entire difference between the two modes.)

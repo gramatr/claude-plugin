@@ -725,8 +725,7 @@ function claimCalmNote(stateKey) {
 function readRequiredActions(payload) {
   try {
     const parsed = JSON.parse(payload);
-    const unified = parsed.unified_packet;
-    const directives = parsed.directives ?? unified?.directives;
+    const directives = parsed.directives;
     const raw = directives?.required_actions;
     if (!Array.isArray(raw))
       return [];

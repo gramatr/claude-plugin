@@ -3980,12 +3980,12 @@ function secretPatternDefs() {
     {
       name: "pem_private_key",
       confidence: "high",
-      build: () => /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----[A-Za-z0-9+\/=\s]{0,32768}?-----END (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----/g
+      build: () => /-----BEGIN [A-Z ]{0,24}PRIVATE KEY(?: BLOCK)?-----(?:[^-]|-(?!-{4})){0,32768}?-----END [A-Z ]{0,24}PRIVATE KEY(?: BLOCK)?-----/g
     },
     {
       name: "pem_private_key_unterminated",
       confidence: "high",
-      build: () => /-----BEGIN (?:RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY-----\s{0,8}[A-Za-z0-9+\/=]{64}[A-Za-z0-9+\/=\s]{0,32768}/g
+      build: () => /-----BEGIN [A-Z ]{0,24}PRIVATE KEY(?: BLOCK)?-----(?:\\[nr]|[\s#>*"']){0,16}[A-Za-z0-9+\/=]{64}[A-Za-z0-9+\/=\s\\#>*]{0,32768}/g
     },
     {
       name: "anthropic_key",
@@ -3995,7 +3995,7 @@ function secretPatternDefs() {
     {
       name: "openai_key",
       confidence: "high",
-      build: () => /(?<![A-Za-z0-9])sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{20,}/gi
+      build: () => /(?<![A-Za-z0-9])sk-(?:(?:proj-|svcacct-|admin-|or-v1-)[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{20,})/gi
     },
     {
       name: "gramatr_key",
@@ -4010,7 +4010,7 @@ function secretPatternDefs() {
     {
       name: "bearer_token",
       confidence: "high",
-      build: () => /bearer\s{1,8}[A-Za-z0-9._~+\/=-]{20,}/gi
+      build: () => /bearer\s{1,8}(?:[A-Za-z0-9._~+\/=-]{20,}|(?=[A-Za-z._~+\/=-]{0,18}[0-9])[A-Za-z0-9._~+\/=-]{8,19})/gi
     },
     {
       name: "basic_auth",
@@ -4025,7 +4025,7 @@ function secretPatternDefs() {
     {
       name: "secret_assignment",
       confidence: "high",
-      build: () => /(?<![A-Za-z0-9_])[A-Za-z0-9_]{0,40}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key)[A-Za-z0-9_]{0,40}[\"']?\s{0,8}[=:]\s{0,8}[\"']?(?=[^\s\"',;]{0,255}\d)[^\s\"',;]{12,256}/gi
+      build: () => /(?<![A-Za-z0-9_])[A-Za-z0-9_]{0,40}(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|account[_-]?key)(?![A-Za-z0-9_]{0,40}(?:_id|Id|_ref|Ref|_sha|_hash|Hash|_name|Name|_path|Path|_file|_url|Url|_ttl|_count|_length|_type|Type|_version|Version|_label|Label)(?![a-z0-9]))[A-Za-z0-9_]{0,40}[\"']?\s{0,8}[=:]\s{0,8}[\"']?(?![A-Za-z_$][\w$.]{0,80}[(<\[])(?=[^\s\"',;]{0,255}\d)[^\s\"',;]{12,256}/gi
     },
     {
       name: "credentialed_connection_string",
@@ -4071,6 +4071,56 @@ function secretPatternDefs() {
       name: "google_oauth_token",
       confidence: "high",
       build: () => /ya29\.[A-Za-z0-9_-]{20,}/g
+    },
+    {
+      name: "bitwarden_token",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9.])0\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9+\/=]{16,256}:[A-Za-z0-9+\/=]{16,256}/g
+    },
+    {
+      name: "bw_session",
+      confidence: "high",
+      build: () => /(?:\bBW_SESSION["']?\s{0,8}[=:]|--session[=\s])\s{0,8}["']?[A-Za-z0-9+\/=_-]{16,512}/gi
+    },
+    {
+      name: "password_assignment",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9_])[A-Za-z0-9_]{0,40}(?:[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Pp][Aa][Ss][Ss][Ww][Dd]|[Pp][Aa][Ss][Ss][Pp][Hh][Rr][Aa][Ss][Ee])(?![A-Za-z0-9_]{0,40}(?:_id|_ID|Id|ID|_ref|Ref|_sha|_hash|Hash|_name|Name|_path|Path|_file|_url|Url|_ttl|_count|_length|_type|Type|_version|Version|_label|Label)(?![a-z0-9]))[A-Za-z0-9_]{0,40}(?:\\?["'])?\s{0,8}[=:]\s{0,8}(?:\\?["'](?![$<{\[(]|(?:[Ss][Tt][Rr][Ii][Nn][Gg]|[Nn][Uu][Mm][Bb][Ee][Rr]|[Bb][Oo][Oo][Ll][Ee][Aa][Nn]|[Aa][Nn][Yy]|[Uu][Nn][Kk][Nn][Oo][Ww][Nn]|[Nn][Uu][Ll][Ll]|[Uu][Nn][Dd][Ee][Ff][Ii][Nn][Ee][Dd]|[Nn][Oo][Nn][Ee]|[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Rr][Ee][Qq][Uu][Ii][Rr][Ee][Dd]|[Oo][Pp][Tt][Ii][Oo][Nn][Aa][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt]|[Vv][Oo][Ii][Dd]|[Nn][Ee][Vv][Ee][Rr]|[Bb][Yy][Tt][Ee][Ss]|[Ss][Tt][Rr]|[Ii][Nn][Tt]|[Tt][Ee][Xx][Tt]|[Hh][Ii][Dd][Dd][Ee][Nn]|[Mm][Aa][Ss][Kk][Ee][Dd]|[Rr][Ee][Dd][Aa][Cc][Tt][Ee][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd])\b|[A-Za-z_$][\w$.]{0,80}[(<\[])|(?![$<{\[(]|(?:[Ss][Tt][Rr][Ii][Nn][Gg]|[Nn][Uu][Mm][Bb][Ee][Rr]|[Bb][Oo][Oo][Ll][Ee][Aa][Nn]|[Aa][Nn][Yy]|[Uu][Nn][Kk][Nn][Oo][Ww][Nn]|[Nn][Uu][Ll][Ll]|[Uu][Nn][Dd][Ee][Ff][Ii][Nn][Ee][Dd]|[Nn][Oo][Nn][Ee]|[Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Rr][Ee][Qq][Uu][Ii][Rr][Ee][Dd]|[Oo][Pp][Tt][Ii][Oo][Nn][Aa][Ll]|[Oo][Bb][Jj][Ee][Cc][Tt]|[Vv][Oo][Ii][Dd]|[Nn][Ee][Vv][Ee][Rr]|[Bb][Yy][Tt][Ee][Ss]|[Ss][Tt][Rr]|[Ii][Nn][Tt]|[Tt][Ee][Xx][Tt]|[Hh][Ii][Dd][Dd][Ee][Nn]|[Mm][Aa][Ss][Kk][Ee][Dd]|[Rr][Ee][Dd][Aa][Cc][Tt][Ee][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd])\b|[A-Za-z_$][\w$.]{0,80}[(<\[]|(?:[A-Za-z_$]{1,40}\.){1,8}[A-Za-z_$][\w$]{0,80}|[A-Za-z]{0,80}[a-z][A-Z][A-Za-z]{0,80}(?![\w$!@#%^&*+=-])|[Hh][Tt][Tt][Pp][Ss]?:\/\/))[^\s"',;]{6,512}/g
+    },
+    {
+      name: "curl_basic_auth",
+      confidence: "high",
+      build: () => /\bcurl\b(?:[^\n\\]|\\\r?\n|\\(?!\r?\n)){0,200}?\s(?:-[A-Za-z]{0,8}u\s{0,8}|--user[=\s]\s{0,8})["']?[^\s:"']{1,128}:[^\s"']{1,256}/gi
+    },
+    {
+      name: "cookie_header",
+      confidence: "high",
+      build: () => /\b(?:set-)?cookie["']?:[ \t]{0,8}["']?[A-Za-z0-9_.-]{1,128}=[^\r\n]{1,4096}/gi
+    },
+    {
+      name: "twilio_key",
+      confidence: "high",
+      build: () => /\bSK[0-9a-f]{32}\b/g
+    },
+    {
+      name: "sendgrid_key",
+      confidence: "high",
+      build: () => /\bSG\.[A-Za-z0-9_-]{16,64}\.[A-Za-z0-9_-]{16,128}/g
+    },
+    {
+      name: "telegram_bot_token",
+      confidence: "high",
+      build: () => /(?<![0-9])[0-9]{8,10}:[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g
+    },
+    {
+      name: "discord_token",
+      confidence: "high",
+      build: () => /(?<![A-Za-z0-9_-])[MNO][A-Za-z0-9_-]{23,25}\.[A-Za-z0-9_-]{6}\.[A-Za-z0-9_-]{27,40}/g
+    },
+    {
+      name: "shopify_token",
+      confidence: "high",
+      build: () => /\bshp(?:at|ca|pa|ss)_[a-f0-9]{32}\b/g
     },
     {
       name: "email_address",

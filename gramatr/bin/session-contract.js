@@ -14,7 +14,7 @@ gr\u0101matr is installed in this session. A small, fast classifier reads each r
 |---|---|
 | SessionStart | Adds this note once per session. If \`is_resume:true\` or a handoff is present, \`load_handoff\` restores the saved thread. |
 | UserPromptSubmit | Adds the per-turn block (classification, directives, resources prepared for the request). Reading the resources is optional. |
-| PreToolUse | git-gate blocks destructive git operations (force-push, push to main). memory-gate denies writes to Claude Code's own local auto-memory files and points to the gr\u0101matr memory tools. The server validates entity_type on the call itself. |
+| PreToolUse | git-gate blocks force-push to any branch, push to main/master, \`git reset --hard\`, \`git clean -f\`, \`git branch -D\`, and whole-tree \`git checkout .\` / \`git restore .\`; a normal \`git push\` of a feature branch is allowed. It does not cover other destructive commands (for example \`rm -rf\`). memory-gate denies writes to Claude Code's own local auto-memory files and points to the gr\u0101matr memory tools. The server validates entity_type on the call itself. |
 | PostToolUse | Surfaces tool errors. |
 | Stop | gr\u0101matr records the turn at its end and never blocks or asks for anything. The check notes whether turn feedback (\`classification_feedback\`: \`was_correct\`, the turn_id shown in the block, and any corrections) and a short work summary (\`save_reflection\`) were saved, and may show the user one short note per session. Both calls, \`save_diary\`, \`create_entity\` and \`add_observation\` stay available whenever they help. |
 
@@ -24,7 +24,7 @@ Phases are a guide to the shape of the work. \`phase_transition\` can record the
 
 | Phase | Effort | Notes |
 |---|---|---|
-| OBSERVE | always | \`memory.context\` is pre-loaded each turn. \`search_semantic\` is available when more is needed. |
+| OBSERVE | always | Memory hits arrive in the "Memory references" section each turn. \`search_semantic\` is available when more is needed. |
 | THINK | standard+ | A request analysis may be listed as a resource for the turn. |
 | PLAN | standard+ | The quality-gates resource lists suggested criteria. \`add_quality_gate_criteria\` supplements them when \`minimum_met:false\`. |
 | BUILD | standard+ | Implementation. |
@@ -35,7 +35,7 @@ Phases are a guide to the shape of the work. \`phase_transition\` can record the
 ## What is checked and what is advisory
 
 - Checked by a hook or the server: git-gate and memory-gate (PreToolUse), entity_type validation (server), and the platform rejects \`TaskCreate\` when quality-gate criteria are missing. The Stop end-of-turn check described above only records; it does not block.
-- Advisory, with nothing checking it: consuming \`memory.context\` before searching, reading the request-analysis resource, phase order, and the PASS/FAIL adjudication after a task.
+- Advisory, with nothing checking it: reading the Memory references before searching, reading the request-analysis resource, phase order, and the PASS/FAIL adjudication after a task.
 - If a resource fetch fails, one retry is reasonable; after that the error is worth surfacing to the user.
 
 ## Slash commands

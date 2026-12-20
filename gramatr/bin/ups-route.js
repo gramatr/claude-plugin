@@ -1151,7 +1151,7 @@ var require_signal_exit = __commonJS({
         }
         assert.equal(typeof cb, "function", "a callback must be provided for exit handler");
         if (loaded === false) {
-          load();
+          load2();
         }
         var ev = "exit";
         if (opts && opts.alwaysLast) {
@@ -1211,7 +1211,7 @@ var require_signal_exit = __commonJS({
         return signals;
       };
       loaded = false;
-      load = function load2() {
+      load2 = function load3() {
         if (loaded || !processOk(global.process)) {
           return;
         }
@@ -1228,7 +1228,7 @@ var require_signal_exit = __commonJS({
         process2.emit = processEmit;
         process2.reallyExit = processReallyExit;
       };
-      module2.exports.load = load;
+      module2.exports.load = load2;
       originalProcessReallyExit = process2.reallyExit;
       processReallyExit = function processReallyExit2(code) {
         if (!processOk(global.process)) {
@@ -1264,7 +1264,7 @@ var require_signal_exit = __commonJS({
     var emit;
     var sigListeners;
     var loaded;
-    var load;
+    var load2;
     var originalProcessReallyExit;
     var processReallyExit;
     var originalProcessEmit;
@@ -2172,9 +2172,9 @@ function synthesizeFromLegacy(projectDir) {
   return state;
 }
 function readProjectState(projectDir) {
-  const paths = getStatePaths(projectDir);
-  const rawCore = readJson(paths.core);
-  const runtime = readJson(paths.runtime) ?? {};
+  const paths2 = getStatePaths(projectDir);
+  const rawCore = readJson(paths2.core);
+  const runtime = readJson(paths2.runtime) ?? {};
   if (isNewShapeCore(rawCore)) {
     const core = migrateCore(rawCore);
     return {
@@ -3563,6 +3563,8 @@ var EFFORT_LEVELS = ["instant", "fast", "standard", "extended", "deep", "advance
 var INTENT_TYPES = ["search", "retrieve", "create", "update", "analyze", "generate"];
 var ENTITY_TYPES = ["profile", "voice", "craft", "work_style", "memory", "relationship", "preference", "access_grant", "team_identity", "org_identity", "task", "milestone", "prd", "decision", "quality_gate", "qg_criterion", "steering_rule", "directive", "skill", "agent_definition", "agent", "playbook", "workflow", "standard", "guideline", "principle", "runbook", "reference", "blog_idea", "strategy", "pattern", "tool", "example", "template", "atom_knowledge", "agent_diary", "session", "conversation", "turn", "classification_record", "classification_telemetry", "reasoning_usage", "agent_execution", "intelligence_packet", "learning_signal", "learning_reflection", "usage_pattern", "learning_correction", "attachment", "execution_record", "model_evaluation", "benchmark", "external_connection", "infrastructure", "audit_log", "brand", "presentation", "slide_template", "email_template", "social_campaign", "content_asset", "cluster_label", "taxonomy_proposal"];
 var WORK_STATUSES = ["open", "in_progress", "blocked", "review", "done"];
+var CLIENT_DELIVERY_OUTCOMES = ["delivered", "timeout", "error"];
+var CLIENT_DELIVERY_BUCKETS = ["lt_2s", "2s_to_4s", "4s_to_6s", "6s_to_8s", "ge_8s"];
 var EFFORT_LEVEL_SET = new Set(EFFORT_LEVELS);
 var INTENT_TYPE_SET = new Set(INTENT_TYPES);
 var ENTITY_TYPE_SET = new Set(ENTITY_TYPES);
@@ -4315,6 +4317,258 @@ function evaluateArmGuard(projectDir, tokenAud, deps = DEFAULT_DEPS) {
   return { decision: "remint", pinnedProjectId, tokenProjectId };
 }
 
+// dist/hooks/lib/delivery-report.js
+var import_node_crypto4 = require("node:crypto");
+var import_node_fs15 = require("node:fs");
+var import_node_path17 = require("node:path");
+init_config_runtime();
+var CLIENT_DELIVERY_REPORT_FLAG = {
+  env: "ROUTE_CLIENT_DELIVERY",
+  default: "off",
+  owner: "Brian Handrigan (bhandrigan)",
+  expires: "2027-02-28",
+  purpose: "Report route_request delivered / timeout / error counts by elapsed bucket so the fleet delivery rate can be computed (M5, #7989)."
+};
+var EXPIRES_AT_MS = Date.parse(`${CLIENT_DELIVERY_REPORT_FLAG.expires}T23:59:59Z`);
+var MAX_COUNT = 1e4;
+var MAX_REPORT_TOTAL = 50;
+var MAX_REPORT_ATTEMPTS = 5;
+var RETRY_BASE_MS = 3e4;
+var RETRY_CAP_MS = 6e5;
+var LOCK_STALE_MS = 2e3;
+var LOCK_TRIES = 40;
+var LOCK_WAIT_MS = 10;
+function isClientDeliveryReportEnabled(env = process.env, nowMs = Date.now()) {
+  if (nowMs > EXPIRES_AT_MS)
+    return false;
+  const v = env[CLIENT_DELIVERY_REPORT_FLAG.env]?.trim().toLowerCase();
+  return v === "1" || v === "true";
+}
+function bucketForLatency(latencyMs) {
+  if (!Number.isFinite(latencyMs))
+    return "ge_8s";
+  if (latencyMs < 2e3)
+    return "lt_2s";
+  if (latencyMs < 4e3)
+    return "2s_to_4s";
+  if (latencyMs < 6e3)
+    return "4s_to_6s";
+  if (latencyMs < 8e3)
+    return "6s_to_8s";
+  return "ge_8s";
+}
+function outcomeForStatus(status) {
+  if (status === "ok")
+    return "delivered";
+  if (status === "timeout")
+    return "timeout";
+  return "error";
+}
+function isReportId(v) {
+  if (typeof v !== "string" || v.length !== 36)
+    return false;
+  const groups = v.split("-");
+  return groups.length === 5 && [8, 4, 4, 4, 12].every((n, i) => groups[i].length === n) && /^[0-9a-fA-F-]+$/.test(v);
+}
+function paths() {
+  const dir = (0, import_node_path17.join)(getHomeDir() || "/tmp", ".gramatr", "debug");
+  return { dir, file: (0, import_node_path17.join)(dir, "delivery-counters.json"), bak: (0, import_node_path17.join)(dir, "delivery-counters.json.bak"), lock: (0, import_node_path17.join)(dir, "delivery-counters.lock") };
+}
+function sanitizeCounts(counts) {
+  const out = {};
+  if (!counts || typeof counts !== "object")
+    return out;
+  for (const outcome of CLIENT_DELIVERY_OUTCOMES) {
+    const byBucket = counts[outcome];
+    if (!byBucket || typeof byBucket !== "object")
+      continue;
+    for (const bucket of CLIENT_DELIVERY_BUCKETS) {
+      const n = byBucket[bucket];
+      if (typeof n === "number" && Number.isInteger(n) && n > 0) {
+        (out[outcome] ??= {})[bucket] = Math.min(n, MAX_COUNT);
+      }
+    }
+  }
+  return out;
+}
+function total(counts) {
+  let t = 0;
+  for (const o of CLIENT_DELIVERY_OUTCOMES)
+    for (const b of CLIENT_DELIVERY_BUCKETS)
+      t += counts[o]?.[b] ?? 0;
+  return t;
+}
+function parseState(raw) {
+  if (!raw || typeof raw !== "object")
+    return null;
+  const r = raw;
+  const seq = typeof r.seq === "number" && Number.isInteger(r.seq) && r.seq >= 0 ? r.seq : 0;
+  let pending = null;
+  const p = r.pending;
+  if (p && isReportId(p.report_id) && typeof p.seq === "number") {
+    const pc = sanitizeCounts(p.counts);
+    if (total(pc) > 0)
+      pending = { v: 1, report_id: p.report_id, seq: p.seq, counts: pc };
+  }
+  const rt = raw.retry;
+  const retry = pending && rt && typeof rt.attempts === "number" && typeof rt.not_before === "number" ? { attempts: rt.attempts, not_before: rt.not_before } : null;
+  return { v: 2, seq, counts: sanitizeCounts(r.counts), pending, retry };
+}
+function readJson2(file) {
+  try {
+    if (!(0, import_node_fs15.existsSync)(file))
+      return null;
+    return parseState(JSON.parse((0, import_node_fs15.readFileSync)(file, "utf8")));
+  } catch {
+    return null;
+  }
+}
+function load() {
+  const { file, bak } = paths();
+  return readJson2(file) ?? readJson2(bak) ?? { v: 2, seq: 0, counts: {}, pending: null, retry: null };
+}
+function save(state) {
+  const { dir, file, bak } = paths();
+  if (!(0, import_node_fs15.existsSync)(dir))
+    (0, import_node_fs15.mkdirSync)(dir, { recursive: true });
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    (0, import_node_fs15.writeFileSync)(tmp, JSON.stringify(state), "utf8");
+    if ((0, import_node_fs15.existsSync)(file) && readJson2(file))
+      (0, import_node_fs15.copyFileSync)(file, bak);
+    (0, import_node_fs15.renameSync)(tmp, file);
+  } catch (err) {
+    try {
+      (0, import_node_fs15.unlinkSync)(tmp);
+    } catch {
+    }
+    throw err;
+  }
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+function withLock(fn) {
+  const { dir, lock } = paths();
+  try {
+    if (!(0, import_node_fs15.existsSync)(dir))
+      (0, import_node_fs15.mkdirSync)(dir, { recursive: true });
+  } catch {
+    return void 0;
+  }
+  for (let i = 0; i < LOCK_TRIES; i++) {
+    try {
+      (0, import_node_fs15.mkdirSync)(lock);
+      try {
+        return fn();
+      } finally {
+        try {
+          (0, import_node_fs15.rmdirSync)(lock);
+        } catch {
+        }
+      }
+    } catch (err) {
+      if (err?.code !== "EEXIST")
+        return void 0;
+      try {
+        const seen = (0, import_node_fs15.statSync)(lock).mtimeMs;
+        if (Date.now() - seen > LOCK_STALE_MS && (0, import_node_fs15.statSync)(lock).mtimeMs === seen) {
+          const away = `${lock}.stale.${process.pid}.${Date.now()}`;
+          (0, import_node_fs15.renameSync)(lock, away);
+          try {
+            (0, import_node_fs15.rmdirSync)(away);
+          } catch {
+          }
+        }
+      } catch {
+      }
+      sleepSync(LOCK_WAIT_MS);
+    }
+  }
+  return void 0;
+}
+function recordDeliveryOutcome(args, env = process.env) {
+  if (!isClientDeliveryReportEnabled(env))
+    return;
+  try {
+    withLock(() => {
+      const state = load();
+      const outcome = outcomeForStatus(args.status);
+      const bucket = bucketForLatency(args.latency_ms);
+      const row = state.counts[outcome] ??= {};
+      row[bucket] = Math.min((row[bucket] ?? 0) + 1, MAX_COUNT);
+      save(state);
+    });
+  } catch {
+  }
+}
+function readPendingDeliveryReport(env = process.env, nowMs = Date.now()) {
+  if (!isClientDeliveryReportEnabled(env))
+    return null;
+  try {
+    return withLock(() => {
+      const state = load();
+      if (state.pending) {
+        if (state.retry && nowMs < state.retry.not_before)
+          return null;
+        return state.pending;
+      }
+      if (total(state.counts) === 0)
+        return null;
+      const taken = {};
+      let room = MAX_REPORT_TOTAL;
+      for (const o of CLIENT_DELIVERY_OUTCOMES) {
+        for (const b of CLIENT_DELIVERY_BUCKETS) {
+          const have = state.counts[o]?.[b] ?? 0;
+          const n = Math.min(have, room);
+          if (n <= 0)
+            continue;
+          (taken[o] ??= {})[b] = n;
+          room -= n;
+          if (have - n > 0)
+            state.counts[o][b] = have - n;
+          else
+            delete state.counts[o][b];
+        }
+        if (state.counts[o] && Object.keys(state.counts[o]).length === 0)
+          delete state.counts[o];
+      }
+      state.seq += 1;
+      state.pending = { v: 1, report_id: (0, import_node_crypto4.randomUUID)(), seq: state.seq, counts: taken };
+      state.retry = null;
+      save(state);
+      return state.pending;
+    }) ?? null;
+  } catch {
+    return null;
+  }
+}
+function resolveDeliveryReport(report, disposition, env = process.env, nowMs = Date.now()) {
+  if (!report || !isClientDeliveryReportEnabled(env))
+    return;
+  try {
+    withLock(() => {
+      const state = load();
+      if (state.pending?.report_id !== report.report_id)
+        return;
+      if (disposition === "accepted" || disposition === "duplicate" || disposition === "rejected_invalid") {
+        state.pending = null;
+        state.retry = null;
+      } else {
+        const attempts = (state.retry?.attempts ?? 0) + 1;
+        if (attempts >= MAX_REPORT_ATTEMPTS) {
+          state.pending = null;
+          state.retry = null;
+        } else {
+          state.retry = { attempts, not_before: nowMs + Math.min(RETRY_BASE_MS * 2 ** (attempts - 1), RETRY_CAP_MS) };
+        }
+      }
+      save(state);
+    });
+  } catch {
+  }
+}
+
 // dist/hooks/lib/version.js
 var import_fs3 = require("fs");
 var import_path2 = require("path");
@@ -4352,8 +4606,8 @@ function resolveVersion() {
 var VERSION = resolveVersion();
 
 // dist/hooks/lib/session-root-registry.js
-var import_node_fs15 = require("node:fs");
-var import_node_path17 = require("node:path");
+var import_node_fs16 = require("node:fs");
+var import_node_path18 = require("node:path");
 init_config_runtime();
 init_project_state();
 var DEFAULT_REGISTRY_TTL_DAYS = 14;
@@ -4362,7 +4616,7 @@ function registryTtlMs() {
   return days * 24 * 60 * 60 * 1e3;
 }
 function registryDir() {
-  return (0, import_node_path17.join)(getHomeDir(), ".gramatr", "sessions");
+  return (0, import_node_path18.join)(getHomeDir(), ".gramatr", "sessions");
 }
 function sessionFileName(sessionId) {
   const safe = sessionId.replace(/[^A-Za-z0-9._-]/g, "");
@@ -4374,13 +4628,13 @@ function sessionRootPath(sessionId) {
   const name = sessionFileName(sessionId);
   if (!name)
     return null;
-  return (0, import_node_path17.join)(registryDir(), name);
+  return (0, import_node_path18.join)(registryDir(), name);
 }
 function readRaw(path2) {
   try {
-    if (!(0, import_node_fs15.existsSync)(path2))
+    if (!(0, import_node_fs16.existsSync)(path2))
       return null;
-    return JSON.parse((0, import_node_fs15.readFileSync)(path2, "utf8"));
+    return JSON.parse((0, import_node_fs16.readFileSync)(path2, "utf8"));
   } catch {
     return null;
   }
@@ -4398,15 +4652,15 @@ function readSessionRoot(sessionId) {
     const lastSeen = Date.parse(raw.last_seen_at);
     if (Number.isFinite(lastSeen) && Date.now() - lastSeen > ttlMs) {
       try {
-        (0, import_node_fs15.rmSync)(path2, { force: true });
+        (0, import_node_fs16.rmSync)(path2, { force: true });
       } catch {
       }
       return null;
     }
   }
-  if (!(0, import_node_fs15.existsSync)(raw.project_root)) {
+  if (!(0, import_node_fs16.existsSync)(raw.project_root)) {
     try {
-      (0, import_node_fs15.rmSync)(path2, { force: true });
+      (0, import_node_fs16.rmSync)(path2, { force: true });
     } catch {
     }
     return null;
@@ -4425,7 +4679,7 @@ function peekSessionRootProjectId(sessionId) {
 }
 function registryDebugDir() {
   const home = getHomeDir() || "/tmp";
-  return (0, import_node_path17.join)(home, ".gramatr", "debug");
+  return (0, import_node_path18.join)(home, ".gramatr", "debug");
 }
 function recordRegistryResolution(resolution, sessionId, clientType) {
   if (resolution === "hit")
@@ -4438,19 +4692,19 @@ function recordRegistryResolution(resolution, sessionId, clientType) {
   };
   try {
     const dir = registryDebugDir();
-    if (!(0, import_node_fs15.existsSync)(dir))
-      (0, import_node_fs15.mkdirSync)(dir, { recursive: true });
-    const jsonlPath = (0, import_node_path17.join)(dir, "registry-resolution.jsonl");
+    if (!(0, import_node_fs16.existsSync)(dir))
+      (0, import_node_fs16.mkdirSync)(dir, { recursive: true });
+    const jsonlPath = (0, import_node_path18.join)(dir, "registry-resolution.jsonl");
     const line = JSON.stringify(sample);
     let existing = [];
-    if ((0, import_node_fs15.existsSync)(jsonlPath)) {
-      existing = (0, import_node_fs15.readFileSync)(jsonlPath, "utf8").split("\n").filter((l) => l.trim().length > 0);
+    if ((0, import_node_fs16.existsSync)(jsonlPath)) {
+      existing = (0, import_node_fs16.readFileSync)(jsonlPath, "utf8").split("\n").filter((l) => l.trim().length > 0);
     }
     existing.push(line);
     if (existing.length > REGISTRY_SAMPLE_CAP) {
       existing = existing.slice(existing.length - REGISTRY_SAMPLE_CAP);
     }
-    (0, import_node_fs15.writeFileSync)(jsonlPath, existing.join("\n") + "\n", "utf8");
+    (0, import_node_fs16.writeFileSync)(jsonlPath, existing.join("\n") + "\n", "utf8");
   } catch {
   }
 }
@@ -4488,15 +4742,15 @@ function readCommittedProjectId(dir) {
 }
 
 // dist/hooks/lib/classification-cache.js
-var import_node_fs16 = require("node:fs");
-var import_node_path19 = require("node:path");
+var import_node_fs17 = require("node:fs");
+var import_node_path20 = require("node:path");
 
 // dist/hooks/lib/hook-state.js
 init_config_runtime();
-var import_node_path18 = require("node:path");
+var import_node_path19 = require("node:path");
 function getGramatrStateDir() {
-  const dir = getGramatrDirFromEnv() || (0, import_node_path18.join)(getHomeDir(), ".gramatr");
-  return (0, import_node_path18.join)(dir, ".state");
+  const dir = getGramatrDirFromEnv() || (0, import_node_path19.join)(getHomeDir(), ".gramatr");
+  return (0, import_node_path19.join)(dir, ".state");
 }
 
 // dist/hooks/lib/classification-cache.js
@@ -4506,19 +4760,19 @@ function classificationCacheKeyPath(sessionId) {
   const name = activeSessionKeyFileName(sessionId);
   if (!name)
     return null;
-  return (0, import_node_path19.join)(getGramatrStateDir(), CLASSIFICATION_SUBDIR, name);
+  return (0, import_node_path20.join)(getGramatrStateDir(), CLASSIFICATION_SUBDIR, name);
 }
 function setLatestClassification(record) {
   const dest = classificationCacheKeyPath(record.session_id);
   if (!dest)
     return;
   try {
-    const dir = (0, import_node_path19.dirname)(dest);
-    if (!(0, import_node_fs16.existsSync)(dir))
-      (0, import_node_fs16.mkdirSync)(dir, { recursive: true, mode: 448 });
+    const dir = (0, import_node_path20.dirname)(dest);
+    if (!(0, import_node_fs17.existsSync)(dir))
+      (0, import_node_fs17.mkdirSync)(dir, { recursive: true, mode: 448 });
     const tmp = `${dest}.tmp.${process.pid}`;
-    (0, import_node_fs16.writeFileSync)(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 384 });
-    (0, import_node_fs16.renameSync)(tmp, dest);
+    (0, import_node_fs17.writeFileSync)(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 384 });
+    (0, import_node_fs17.renameSync)(tmp, dest);
   } catch {
   }
 }
@@ -4556,53 +4810,53 @@ function persistClassificationResult(options) {
 }
 
 // dist/hooks/lib/packet-cache.js
-var import_node_fs17 = require("node:fs");
-var import_node_path20 = require("node:path");
+var import_node_fs18 = require("node:fs");
+var import_node_path21 = require("node:path");
 init_project_state();
 var PACKET_SUBDIR = "packets";
 function packetCacheKeyPath(sessionId) {
   const name = activeSessionKeyFileName(sessionId);
   if (!name)
     return null;
-  return (0, import_node_path20.join)(getGramatrStateDir(), PACKET_SUBDIR, name);
+  return (0, import_node_path21.join)(getGramatrStateDir(), PACKET_SUBDIR, name);
 }
 function savePacket(record) {
   const dest = packetCacheKeyPath(record.session_id);
   if (!dest)
     return;
   try {
-    const dir = (0, import_node_path20.dirname)(dest);
-    if (!(0, import_node_fs17.existsSync)(dir))
-      (0, import_node_fs17.mkdirSync)(dir, { recursive: true, mode: 448 });
+    const dir = (0, import_node_path21.dirname)(dest);
+    if (!(0, import_node_fs18.existsSync)(dir))
+      (0, import_node_fs18.mkdirSync)(dir, { recursive: true, mode: 448 });
     const tmp = `${dest}.tmp.${process.pid}`;
-    (0, import_node_fs17.writeFileSync)(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 384 });
-    (0, import_node_fs17.renameSync)(tmp, dest);
+    (0, import_node_fs18.writeFileSync)(tmp, JSON.stringify(record) + "\n", { encoding: "utf8", mode: 384 });
+    (0, import_node_fs18.renameSync)(tmp, dest);
   } catch {
   }
 }
 
 // dist/hooks/lib/process-pin.js
-var import_node_crypto4 = require("node:crypto");
+var import_node_crypto5 = require("node:crypto");
 var import_node_child_process5 = require("node:child_process");
-var import_node_fs18 = require("node:fs");
+var import_node_fs19 = require("node:fs");
 var import_node_os = require("node:os");
 var CLIENT_SESSION_ID_PREFIX = "pin2-";
 var CLIENT_SESSION_ID_AGENT_PREFIX = "pin3-";
 var SHELL_NAME_RE = /^(sh|bash|zsh|dash|fish|ksh|csh|tcsh|cmd(\.exe)?|powershell(\.exe)?|pwsh(\.exe)?)$/i;
 function defaultReadProcStat(pid) {
-  return (0, import_node_fs18.readFileSync)(`/proc/${pid}/stat`, "utf8");
+  return (0, import_node_fs19.readFileSync)(`/proc/${pid}/stat`, "utf8");
 }
 function defaultReadProcComm(pid) {
-  return (0, import_node_fs18.readFileSync)(`/proc/${pid}/comm`, "utf8");
+  return (0, import_node_fs19.readFileSync)(`/proc/${pid}/comm`, "utf8");
 }
 function defaultHasProc() {
-  return (0, import_node_fs18.existsSync)("/proc/self/stat");
+  return (0, import_node_fs19.existsSync)("/proc/self/stat");
 }
 function defaultRunPs(args) {
   return (0, import_node_child_process5.execFileSync)("ps", args, { encoding: "utf8", timeout: 2e3 });
 }
 function defaultReadMachineId() {
-  return (0, import_node_fs18.readFileSync)("/etc/machine-id", "utf8");
+  return (0, import_node_fs19.readFileSync)("/etc/machine-id", "utf8");
 }
 function defaultGetUser() {
   try {
@@ -4715,7 +4969,7 @@ function getProcessPin(options = {}) {
     const agentId = (options.agentId ?? "").trim();
     const raw = agentId ? `${host}|${user}|${ancestor.pid}|${ancestor.starttime}|${agentId}` : `${host}|${user}|${ancestor.pid}|${ancestor.starttime}`;
     const prefix = agentId ? CLIENT_SESSION_ID_AGENT_PREFIX : CLIENT_SESSION_ID_PREFIX;
-    const value = `${prefix}${(0, import_node_crypto4.createHash)("sha256").update(raw).digest("hex").slice(0, 32)}`;
+    const value = `${prefix}${(0, import_node_crypto5.createHash)("sha256").update(raw).digest("hex").slice(0, 32)}`;
     return {
       value,
       pid: ancestor.pid,
@@ -4730,7 +4984,7 @@ function getProcessPin(options = {}) {
 }
 
 // dist/bin/ups-route.js
-var import_node_crypto5 = require("node:crypto");
+var import_node_crypto6 = require("node:crypto");
 init_config_runtime();
 var ROUTE_TIMEOUT_MS = 8e3;
 var TOKEN_REJECTED_STATUSES = /* @__PURE__ */ new Set([401, 403]);
@@ -4926,6 +5180,7 @@ async function computeUpsRoute(input, fetchImpl = fetch, projectDirOverride) {
   const routePin = getProcessPin();
   const routeHost = routePin?.host && routePin.host.length > 0 ? routePin.host : null;
   const routeOsUser = routePin?.user && routePin.user.length > 0 ? routePin.user : null;
+  const deliveryReport = readPendingDeliveryReport();
   const reqBody = JSON.stringify({
     prompt,
     client_type: "claude-code",
@@ -4936,17 +5191,20 @@ async function computeUpsRoute(input, fetchImpl = fetch, projectDirOverride) {
     ...VERSION && VERSION !== "0.0.0" ? { client_version: VERSION } : {},
     ...typeof input.session_id === "string" && input.session_id.length > 0 ? { client_session_id: input.session_id } : {},
     ...routeHost ? { host: routeHost } : {},
-    ...routeOsUser ? { os_user: routeOsUser } : {}
+    ...routeOsUser ? { os_user: routeOsUser } : {},
+    ...deliveryReport ? { delivery_report: deliveryReport } : {}
   });
   const t0 = Date.now();
   const record = (forToken, status, additionalContext, route) => {
+    const latencyMs = Date.now() - t0;
+    recordDeliveryOutcome({ status, latency_ms: latencyMs });
     appendHookPromotionSample(buildPromotionSample({
       path: "rest",
       session_id: typeof input.session_id === "string" ? input.session_id : "",
       client_type: "claude-code",
       expected_project_id: projectIdFromAud(forToken.aud),
       status,
-      latency_ms: Date.now() - t0,
+      latency_ms: latencyMs,
       route,
       packet_bytes: additionalContext != null ? Buffer.byteLength(additionalContext, "utf8") : null
     }));
@@ -4980,6 +5238,13 @@ async function computeUpsRoute(input, fetchImpl = fetch, projectDirOverride) {
     } catch {
       record(forToken, "error", null, null);
       return { kind: "failed" };
+    }
+    if (deliveryReport && envelope && typeof envelope === "object") {
+      const disposition = envelope.delivery_report_disposition;
+      resolveDeliveryReport(deliveryReport, typeof disposition === "string" ? disposition : void 0);
+    }
+    if (envelope && typeof envelope === "object" && "delivery_report_disposition" in envelope) {
+      delete envelope.delivery_report_disposition;
     }
     const hookSpecificOutput = envelope?.hookSpecificOutput;
     if (!hookSpecificOutput || typeof hookSpecificOutput.additionalContext !== "string" || hookSpecificOutput.additionalContext.length === 0) {
@@ -5043,7 +5308,7 @@ async function computeUpsRoute(input, fetchImpl = fetch, projectDirOverride) {
     const packetPayload = hookSpecificOutputForPacket?.additionalContext;
     if (typeof packetPayload === "string" && packetPayload.length > 0) {
       savePacket({
-        id: attempt.route?.manifest?.interaction_id ?? (0, import_node_crypto5.randomUUID)(),
+        id: attempt.route?.manifest?.interaction_id ?? (0, import_node_crypto6.randomUUID)(),
         session_id: stateKey,
         project_id: projectIdFromAud(token.aud),
         effort: attempt.route?.classification?.effort_level ?? null,

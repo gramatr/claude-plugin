@@ -750,8 +750,8 @@ function readStdin(timeoutMs) {
   });
 }
 var FRESHNESS_THRESHOLD_MS = SUBAGENT_ROUTE_FRESHNESS_THRESHOLD_MS;
-var STALE_REMINDER = "[gramatr] No fresh route_request classification found for this sub-agent launch. Call route_request with the sub-task prompt, then pass the Quality Gate scaffold from enrichment.data.reasoning.quality_gate_criteria as the sub-agent's acceptance criteria, and orchestration.agents.agent_defs[0] as the sub-agent's system prompt.";
-var FRESH_REMINDER = "[gramatr] Sub-agent launch \u2014 remember to pass the Quality Gate scaffold from enrichment.data.reasoning.quality_gate_criteria as the sub-agent's acceptance criteria, and orchestration.agents.agent_defs[0] as its system prompt.";
+var STALE_REMINDER = "[gramatr] No fresh route_request classification found for this sub-agent launch. Call route_request with the sub-task prompt, then pass the Quality Gate scaffold from enrichment.data.reasoning.quality_gate_criteria as the sub-agent's acceptance criteria, and the system prompt get_composed_agent(ref_id, decision) returns as the sub-agent's system prompt.";
+var FRESH_REMINDER = "[gramatr] Sub-agent launch \u2014 remember to pass the Quality Gate scaffold from enrichment.data.reasoning.quality_gate_criteria as the sub-agent's acceptance criteria, and the system prompt get_composed_agent(ref_id, decision) returns as its system prompt.";
 function buildOutput(additionalContext) {
   return { hookSpecificOutput: { hookEventName: "SubagentStart", additionalContext } };
 }
