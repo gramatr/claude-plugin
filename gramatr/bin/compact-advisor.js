@@ -21,11 +21,13 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 // dist/bin/compact-advisor.js
 var compact_advisor_exports = {};
 __export(compact_advisor_exports, {
+  DEFAULT_HANDOFF_TOKENS: () => DEFAULT_HANDOFF_TOKENS,
   computeCompactAdvisory: () => computeCompactAdvisory,
   extractSessionId: () => extractSessionId,
   getModelLimit: () => getModelLimit,
   getSessionModel: () => getSessionModel,
-  readSessionCtxTokens: () => readSessionCtxTokens
+  readSessionCtxTokens: () => readSessionCtxTokens,
+  resolveHandoffTokens: () => resolveHandoffTokens
 });
 module.exports = __toCommonJS(compact_advisor_exports);
 var import_node_fs3 = require("node:fs");
@@ -387,6 +389,16 @@ function getProcessPin(options = {}) {
   }
 }
 
+// dist/config-runtime.js
+var DEFAULT_HANDOFF_TOKENS = 5e5;
+function resolveHandoffTokens(cfg) {
+  const raw = cfg?.context_window?.handoff_tokens;
+  if (typeof raw !== "number" || !Number.isFinite(raw))
+    return DEFAULT_HANDOFF_TOKENS;
+  const n = Math.floor(raw);
+  return n >= 1 ? n : DEFAULT_HANDOFF_TOKENS;
+}
+
 // dist/bin/compact-advisor.js
 var PROJECT_DIR = findProjectRoot();
 var HOME = (0, import_node_os2.homedir)();
@@ -412,7 +424,7 @@ function readConfig() {
     return {};
   }
 }
-function computeCompactAdvisory(ctxTokensUsed, limit, warnPct, compactPct, auto, modelKnown = true) {
+function computeCompactAdvisory(ctxTokensUsed, limit, warnPct, compactPct, auto, modelKnown = true, handoffTokens = DEFAULT_HANDOFF_TOKENS) {
   if (!modelKnown)
     return "";
   if (ctxTokensUsed <= 0)
@@ -420,17 +432,21 @@ function computeCompactAdvisory(ctxTokensUsed, limit, warnPct, compactPct, auto,
   const pct = Math.round(ctxTokensUsed / limit * 100);
   const usedK = Math.round(ctxTokensUsed / 1e3);
   const limitK = Math.round(limit / 1e3);
-  if (pct >= compactPct) {
-    if (auto) {
-      return `[gr\u0101matr: context ${pct}% full (${usedK}K/${limitK}K)]
-Your context window is getting tight \u2014 quality can start to drop from here. Good time to tell the user it's time to /clear. Nothing will be lost: every turn is already sealed continuously, not something /clear needs to trigger. The thread picks back up automatically afterward; mention /restore if they'd like an explicit walkthrough of what came back.`;
-    }
-    return `[gr\u0101matr: context ${pct}% full (${usedK}K/${limitK}K)]
-Tell the user their context window is ${pct}% full and it's a good time to /clear. Nothing will be lost \u2014 every turn is already sealed continuously. The thread picks back up automatically afterward; mention /restore if they'd like an explicit walkthrough of what came back.`;
+  const pctDerivedThreshold = limit * compactPct / 100;
+  const handoffThreshold = Math.min(handoffTokens, pctDerivedThreshold);
+  if (ctxTokensUsed >= handoffThreshold) {
+    const ask = auto ? "Good time to tell the user it is time to hand off. In plain words, ask them to:" : "Tell the user, in plain words, that it is time to hand off, and ask them to:";
+    return `[gr\u0101matr: context ${pct}% full (${usedK}K/${limitK}K) \u2014 handoff point]
+${ask}
+1. Run /gramatr:handoff save
+2. Run /clear
+3. Run /gramatr:handoff load
+Why: quality drops as context grows, and a fresh context after the handoff keeps answers sharp. Once they run load, the thread resumes where it left off.
+If they clear without saving first, every turn is still sealed automatically and /gramatr:restore recovers the thread.`;
   }
   if (pct >= warnPct) {
     return `[gr\u0101matr: context ~${pct}% full (${usedK}K/${limitK}K)]
-Context is filling up. No action needed yet \u2014 when it's time to /clear, nothing will be lost; work is sealed continuously as you go.`;
+Context is filling up. No action needed yet \u2014 you will be asked to have the user save a handoff and /clear shortly.`;
   }
   return "";
 }
@@ -486,6 +502,7 @@ async function main() {
   const warnPct = cfg.context_window?.warn_pct ?? 85;
   const compactPct = cfg.context_window?.compact_pct ?? 95;
   const auto = cfg.auto_compact?.auto ?? false;
+  const handoffTokens = resolveHandoffTokens(cfg);
   const model = getSessionModel();
   const modelKnown = model !== "";
   const limit = getModelLimit(model);
@@ -494,7 +511,7 @@ async function main() {
   if (sessionKnown) {
     const ctxTokensUsed = readSessionCtxTokens(PROJECT_DIR, sessionId);
     if (ctxTokensUsed !== null) {
-      advisory = computeCompactAdvisory(ctxTokensUsed, limit, warnPct, compactPct, auto, modelKnown);
+      advisory = computeCompactAdvisory(ctxTokensUsed, limit, warnPct, compactPct, auto, modelKnown, handoffTokens);
     }
   }
   if (!advisory) {
@@ -513,9 +530,11 @@ if (process.env.GRAMATR_COMPACT_ADVISOR_NO_AUTOSTART !== "1") {
 }
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
+  DEFAULT_HANDOFF_TOKENS,
   computeCompactAdvisory,
   extractSessionId,
   getModelLimit,
   getSessionModel,
-  readSessionCtxTokens
+  readSessionCtxTokens,
+  resolveHandoffTokens
 });
