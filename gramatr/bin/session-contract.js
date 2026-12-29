@@ -34,7 +34,7 @@ Phases are a guide to the shape of the work. \`phase_transition\` can record the
 
 ## What is checked and what is advisory
 
-- Checked by a hook or the server: git-gate and memory-gate (PreToolUse), entity_type validation (server), and the platform rejects \`TaskCreate\` when quality-gate criteria are missing. The Stop end-of-turn check described above only records; it does not block.
+- Checked by a hook or the server: git-gate and memory-gate (PreToolUse), entity_type validation (server), and on Claude Code a hook refuses \`TaskCreate\` without at least 4 quality-gate criteria of 8-12 words and 1 anti-criterion. The Stop end-of-turn check described above only records; it does not block.
 - Advisory, with nothing checking it: reading the Memory references before searching, reading the request-analysis resource, phase order, and the PASS/FAIL adjudication after a task.
 - If a resource fetch fails, one retry is reasonable; after that the error is worth surfacing to the user.
 
